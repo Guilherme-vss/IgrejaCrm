@@ -26,7 +26,10 @@ public class ChurchEvent {
     private String location;
 
     @Column(length = 50)
-    private String classification = "LOCAL"; // LOCAL, REGIONAL, ESTADUAL
+    private String classification = "LOCAL";
+
+    @Column(nullable = false)
+    private boolean approved = true;
 
     public Long getId() {
         return id;
@@ -82,5 +85,13 @@ public class ChurchEvent {
 
     public void setClassification(String classification) {
         this.classification = classification;
+    }
+
+    public boolean isApproved() {
+        return approved;
+    }
+
+    public void setApproved(boolean approved) {
+        this.approved = approved;
     }
 }

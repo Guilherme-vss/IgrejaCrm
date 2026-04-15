@@ -8,6 +8,7 @@ export default function AuthModal({ open, onClose, initialTab = 'login' }) {
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [birthDate, setBirthDate] = useState('');
+  const [photoUrl, setPhotoUrl] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -21,13 +22,14 @@ export default function AuthModal({ open, onClose, initialTab = 'login' }) {
       if (tab === 'login') {
         await login(email, senha);
       } else {
-        await register(nome, email, senha, birthDate);
+        await register(nome, email, senha, birthDate, photoUrl);
       }
       onClose();
       setNome('');
       setEmail('');
       setSenha('');
       setBirthDate('');
+      setPhotoUrl('');
     } catch (err) {
       setError(err.message || 'Não foi possível concluir.');
     } finally {
@@ -74,6 +76,15 @@ export default function AuthModal({ open, onClose, initialTab = 'login' }) {
                   value={birthDate}
                   onChange={(e) => setBirthDate(e.target.value)}
                   required
+                />
+              </label>
+              <label>
+                Foto (URL - opcional)
+                <input
+                  type="url"
+                  value={photoUrl}
+                  onChange={(e) => setPhotoUrl(e.target.value)}
+                  placeholder="https://..."
                 />
               </label>
             </>

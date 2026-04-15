@@ -10,6 +10,14 @@ import SocialPage from './pages/SocialPage';
 import CellsPage from './pages/CellsPage';
 import LeadersPage from './pages/LeadersPage';
 import ReportsPage from './pages/ReportsPage';
+import AdminUsersPage from './pages/AdminUsersPage';
+import AdminOverviewPage from './pages/AdminOverviewPage';
+import AdminReportsPage from './pages/AdminReportsPage';
+import PatrimonyPage from './pages/PatrimonyPage';
+import HelpUsPage from './pages/HelpUsPage';
+import ChoreographyPage from './pages/ChoreographyPage';
+import MissionsPage from './pages/MissionsPage';
+import SecretariaPage from './pages/SecretariaPage';
 import './church.css';
 
 function App() {
@@ -25,8 +33,17 @@ function App() {
             <Route path="conheca" element={<AboutPage />} />
             <Route path="acao-social" element={<SocialPage />} />
             <Route path="celulas" element={<CellsPage />} />
+            <Route path="missoes" element={<MissionsPage />} />
+            <Route path="coreografia" element={<ChoreographyPage />} />
             <Route path="lideres" element={<LeadersPage />} />
+            <Route path="ajude-nos" element={<HelpUsPage />} />
+            <Route path="secretaria" element={<SecretariaPage />} />
             <Route path="relatorios" element={<ReportsPage />} />
+            <Route path="patrimonio" element={<PatrimonyPage />} />
+            <Route path="admin/visao-geral" element={<AdminOverviewPage />} />
+            <Route path="admin/relatorios" element={<AdminReportsPage />} />
+            <Route path="admin/relatorio-doacoes" element={<Navigate to="/app/admin/relatorios" replace />} />
+            <Route path="admin/usuarios" element={<AdminUsersPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

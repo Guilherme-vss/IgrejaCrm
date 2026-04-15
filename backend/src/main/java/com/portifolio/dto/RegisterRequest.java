@@ -23,6 +23,9 @@ public class RegisterRequest {
 
     private LocalDate birthDate;
 
+    @Size(max = 600)
+    private String photoUrl;
+
     public String getNome() {
         return nome;
     }
@@ -53,5 +56,13 @@ public class RegisterRequest {
 
     public void setBirthDate(LocalDate birthDate) {
         this.birthDate = birthDate;
+    }
+
+    public String getPhotoUrl() {
+        return photoUrl;
+    }
+
+    public void setPhotoUrl(String photoUrl) {
+        this.photoUrl = photoUrl;
     }
 }

@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
-  <!-- Quadrangular: 4 quadrantes nas 4 cores -->
-  <rect x="4" y="4" width="52" height="52" rx="8" fill="#D32F2F"/>
-  <rect x="64" y="4" width="52" height="52" rx="8" fill="#FBC02D"/>
-  <rect x="4" y="64" width="52" height="52" rx="8" fill="#1565C0"/>
-  <rect x="64" y="64" width="52" height="52" rx="8" fill="#7B1FA2"/>
-  <!-- Cruz central -->
-  <path d="M60 24v72M36 60h48" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
-</svg>

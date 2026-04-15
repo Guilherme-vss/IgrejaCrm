@@ -12,4 +12,10 @@ import com.portifolio.model.ScheduleSong;
 public interface ScheduleSongRepository extends JpaRepository<ScheduleSong, Long> {
     List<ScheduleSong> findByServiceDateOrderByCreatedAtAsc(LocalDate serviceDate);
     boolean existsByServiceDateAndTitleIgnoreCaseAndVersionIgnoreCase(LocalDate serviceDate, String title, String version);
+    boolean existsByServiceDateAndTitleIgnoreCaseAndVersionIgnoreCaseAndIdNot(
+            LocalDate serviceDate,
+            String title,
+            String version,
+            Long id
+    );
 }

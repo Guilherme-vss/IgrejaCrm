@@ -1,9 +1,9 @@
 package com.portifolio.controller;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
-import java.util.Comparator;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -46,8 +46,10 @@ public class UserController {
                     map.put("id", u.getId());
                     map.put("nome", u.getNome());
                     map.put("role", u.getRole());
+                    map.put("photoUrl", u.getPhotoUrl());
                     return map;
                 })
                 .collect(Collectors.toList());
     }
+
 }

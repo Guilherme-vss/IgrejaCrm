@@ -25,3 +25,7 @@ coverage/
 *.tmp
 *.swp
 *.DS_Store
+
+# Base de dados local (H2) e artefactos temporários
+backend/database/
+tmp-auth.hdr

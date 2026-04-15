@@ -7,5 +7,12 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 public interface ChurchEventRepository extends JpaRepository<ChurchEvent, Long> {
-    List<ChurchEvent> findByStartAtAfterOrderByStartAtAsc(LocalDateTime from);
+    List<ChurchEvent> findByStartAtAfterAndApprovedTrueOrderByStartAtAsc(LocalDateTime from);
+
+    List<ChurchEvent> findByApprovedFalseOrderByStartAtAsc();
+
+    List<ChurchEvent> findByStartAtGreaterThanEqualAndStartAtLessThanAndApprovedTrueOrderByStartAtAsc(
+            LocalDateTime fromInclusive,
+            LocalDateTime toExclusive
+    );
 }

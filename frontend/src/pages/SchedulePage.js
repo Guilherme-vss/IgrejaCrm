@@ -1,10 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { apiGet, apiPost } from '../api/client';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { apiDelete, apiGet, apiPost, apiPut } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import {
+  GROUP_KEY_TO_TONE,
+  MINISTRY_AREA_LINKS,
+  coerceActiveArea,
+  toneClassFromAreaCode,
+} from '../ministryNav';
 
 const MINISTRIES = ['Mídia', 'Louvor', 'Diaconato', 'Pregação'];
 
-const SONG_LIBRARY = [
+const BASE_SONG_LIBRARY = [
   {
     title: "Aquieta Minh'alma",
     version: 'Ao Vivo',
@@ -44,18 +51,35 @@ const SONG_LIBRARY = [
 ];
 
 const PARTICIPANT_FUNCTIONS = [
-  { ministryName: 'Mídia', roleTitle: 'Operador de Projeção' },
-  { ministryName: 'Mídia', roleTitle: 'Câmera' },
-  { ministryName: 'Mídia', roleTitle: 'Operador de Som' },
-  { ministryName: 'Louvor', roleTitle: 'Ministro de Louvor' },
-  { ministryName: 'Louvor', roleTitle: 'Vocal' },
-  { ministryName: 'Louvor', roleTitle: 'Guitarrista' },
-  { ministryName: 'Louvor', roleTitle: 'Violonista' },
-  { ministryName: 'Louvor', roleTitle: 'Tecladista' },
-  { ministryName: 'Louvor', roleTitle: 'Baterista' },
-  { ministryName: 'Diaconato', roleTitle: 'Recepção' },
-  { ministryName: 'Pregação', roleTitle: 'Ministração' },
+  { ministryName: 'Mídia', roleTitle: 'Operador de Projeção', emoji: '📽️' },
+  { ministryName: 'Mídia', roleTitle: 'Câmera', emoji: '📸' },
+  { ministryName: 'Mídia', roleTitle: 'Operador de Som', emoji: '🎛️' },
+  { ministryName: 'Louvor', roleTitle: 'Bateria', emoji: '🥁' },
+  { ministryName: 'Louvor', roleTitle: 'Teclado', emoji: '🎹' },
+  { ministryName: 'Louvor', roleTitle: 'Voz/Microfone', emoji: '🎙️' },
+  { ministryName: 'Louvor', roleTitle: 'Diretor Musical', emoji: '🧑‍🎼' },
+  { ministryName: 'Louvor', roleTitle: 'Baixo', emoji: '🎸' },
+  { ministryName: 'Louvor', roleTitle: 'Guitarra', emoji: '🎸' },
+  { ministryName: 'Louvor', roleTitle: 'Violão', emoji: '🎸' },
+  { ministryName: 'Dança', roleTitle: 'Ministra de Dança', emoji: '💃' },
+  { ministryName: 'Dança', roleTitle: 'Coreógrafo', emoji: '🩰' },
+  { ministryName: 'Salinhas das Crianças', roleTitle: 'Professor(a) Infantil', emoji: '🧑‍🏫' },
+  { ministryName: 'Salinhas das Crianças', roleTitle: 'Auxiliar Infantil', emoji: '🧸' },
+  { ministryName: 'Diaconato', roleTitle: 'Recepção', emoji: '🤝' },
+  { ministryName: 'Pregação', roleTitle: 'Ministração', emoji: '📖' },
 ];
+
+function normalizeRoleTitleKey(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+const ROLE_EMOJI_MAP = new Map(
+  PARTICIPANT_FUNCTIONS.map((f) => [normalizeRoleTitleKey(f.roleTitle), f.emoji])
+);
 
 /** API espera YYYY-MM-DD; o backend pode serializar LocalDate como array [ano, mês, dia]. */
 function toIsoDateString(v) {
@@ -84,9 +108,199 @@ function normalizeRoleKey(value) {
     .replace(/[^a-z0-9]/g, '');
 }
 
-function ScheduleShell({ children }) {
+function normalizeMinistryKey(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+/** Compara nomes na escala (mesmo dia, ministérios diferentes). */
+function normalizeSchedulePersonKey(name) {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9ç\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function ministryNameForAreaCode(areaCode) {
+  if (areaCode === 'MIN_MIDIA') return 'Mídia';
+  if (areaCode === 'MIN_LOUVOR') return 'Louvor';
+  if (areaCode === 'MIN_DANCA') return 'Dança';
+  if (areaCode === 'MIN_JUNIKIDS') return 'Salinhas das Crianças';
+  return null;
+}
+
+function getMinistryGroup(ministryName) {
+  const key = normalizeMinistryKey(ministryName);
+  if (key.includes('midia') || key.includes('louvor') || key.includes('danca')) {
+    return {
+      key: 'worship-media-dance',
+      label: 'Louvor',
+    };
+  }
+  if (key.includes('diacon')) {
+    return {
+      key: 'diaconato',
+      label: 'Diaconato',
+    };
+  }
+  if (key.includes('preg')) {
+    return {
+      key: 'pregacao',
+      label: 'Pregação',
+    };
+  }
+  if (key.includes('salinha') || key.includes('crianc') || key.includes('infantil') || key.includes('kids')) {
+    return {
+      key: 'kids-room',
+      label: 'Salinhas das Crianças',
+    };
+  }
+  return {
+    key: key || 'geral',
+    label: ministryName || 'Geral',
+  };
+}
+
+function normalizeSongTemplate(song) {
+  return {
+    title: String(song?.title || '').trim(),
+    version: String(song?.version || '').trim(),
+    artist: String(song?.artist || '').trim(),
+    bpm: song?.bpm == null || song?.bpm === '' ? null : Number(song.bpm),
+    songKey: String(song?.songKey || '').trim(),
+    youtubeUrl: String(song?.youtubeUrl || '').trim(),
+    chordUrl: String(song?.chordUrl || '').trim(),
+  };
+}
+
+function getInitials(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
+}
+
+function splitSongTitleAndArtist(rawTitle) {
+  const cleaned = String(rawTitle || '')
+    .replace(/\s*\|\s*YouTube\s*$/i, '')
+    .replace(/\s*-\s*YouTube\s*$/i, '')
+    .trim();
+  if (!cleaned) return { title: '', artist: '' };
+  const separators = [' - ', ' | ', ' — ', ' – '];
+  for (const sep of separators) {
+    const parts = cleaned.split(sep).map((p) => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      return { artist: parts[0], title: parts.slice(1).join(' - ') };
+    }
+  }
+  return { title: cleaned, artist: '' };
+}
+
+function detectSongVersion(rawTitle) {
+  const source = String(rawTitle || '').trim();
+  if (!source) return 'Original';
+  const normalized = source
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  const coverByMatch = source.match(/cover(?:\s+by|\s+de|\s+do|\s+da)?\s+([^|()[\]-]{2,})/i);
+  if (coverByMatch && coverByMatch[1]) {
+    return `Cover (${coverByMatch[1].trim()})`;
+  }
+  if (/\bcover\b/i.test(source)) return 'Cover';
+
+  const versionByMatch = source.match(/vers[aã]o\s+(?:de|do|da)\s+([^|()[\]-]{2,})/i);
+  if (versionByMatch && versionByMatch[1]) {
+    return `Versão de ${versionByMatch[1].trim()}`;
+  }
+
+  if (normalized.includes('ao vivo') || /\blive\b/i.test(source)) return 'Ao Vivo';
+  if (normalized.includes('estudio') || /\bstudio\b/i.test(source)) return 'Estúdio';
+  if (normalized.includes('acustico') || normalized.includes('acustica')) return 'Acústico';
+  if (normalized.includes('playback')) return 'Playback';
+  if (normalized.includes('karaoke')) return 'Karaokê';
+
+  return 'Original';
+}
+
+function cleanSongTitle(rawTitle) {
+  return String(rawTitle || '')
+    .replace(/\s*\|\s*YouTube\s*$/i, '')
+    .replace(/\s*-\s*YouTube\s*$/i, '')
+    .replace(/\((?:ao vivo|live|estúdio|estudio|studio|cover|acústico|acustico|playback|karaokê|karaoke)[^)]*\)/gi, '')
+    .replace(/\[(?:ao vivo|live|estúdio|estudio|studio|cover|acústico|acustico|playback|karaokê|karaoke)[^\]]*\]/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function titleFromUrlPath(link) {
+  try {
+    const parsed = new URL(link);
+    const slug = decodeURIComponent(parsed.pathname.split('/').filter(Boolean).pop() || '');
+    if (!slug) return '';
+    return slug
+      .replace(/[-_]+/g, ' ')
+      .replace(/\.[a-z0-9]{2,5}$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  } catch {
+    return '';
+  }
+}
+
+function toDisplayNameFromSlug(slug) {
+  return String(slug || '')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function parseCifraFromUrl(link) {
+  try {
+    const parsed = new URL(link);
+    const host = parsed.hostname.toLowerCase();
+    const isCifraClub = host.includes('cifraclub');
+    if (!isCifraClub) return null;
+
+    const segments = parsed.pathname
+      .split('/')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (segments.length >= 2) {
+      const songSlug = segments[segments.length - 1];
+      const artistSlug = segments[segments.length - 2];
+      return {
+        title: toDisplayNameFromSlug(songSlug),
+        artist: toDisplayNameFromSlug(artistSlug),
+      };
+    }
+
+    if (segments.length === 1) {
+      return {
+        title: toDisplayNameFromSlug(segments[0]),
+        artist: '',
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function ScheduleShell({ children, toneClass = 'schedule-tone-neutral' }) {
   return (
-    <div className="schedule-full-bg">
+    <div className={`schedule-full-bg ${toneClass}`}>
       <div className="schedule-bg-overlay" />
       <div className="schedule-bg-content">{children}</div>
     </div>
@@ -94,7 +308,10 @@ function ScheduleShell({ children }) {
 }
 
 export default function SchedulePage() {
-  const { nome, role, token, isAuthenticated } = useAuth();
+  const { nome, role, token, isAuthenticated, activeArea, areas, setActiveArea } = useAuth();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [rows, setRows] = useState([]);
   const [allSchedules, setAllSchedules] = useState([]); // Todas para participantes
   const [events, setEvents] = useState([]);
@@ -117,10 +334,21 @@ export default function SchedulePage() {
   const [songModalOpen, setSongModalOpen] = useState(false);
   const [songPickerOpen, setSongPickerOpen] = useState(false);
   const [songSearch, setSongSearch] = useState('');
+  const [songFilterArtist, setSongFilterArtist] = useState('all');
+  const [songSort, setSongSort] = useState('title-asc');
   const [songAddingKey, setSongAddingKey] = useState(null);
+  const [songDeletingId, setSongDeletingId] = useState(null);
+  const [editingSongId, setEditingSongId] = useState(null);
+  const [songDraftOrigin, setSongDraftOrigin] = useState('manual');
+  const [librarySongs, setLibrarySongs] = useState([]);
+  const [internetSearchOpen, setInternetSearchOpen] = useState(false);
+  const [internetSongUrl, setInternetSongUrl] = useState('');
+  const [internetSongLoading, setInternetSongLoading] = useState(false);
+  const [internetSongErr, setInternetSongErr] = useState('');
   const songAddInFlightRef = useRef(false);
   const [ministers, setMinisters] = useState([]);
   const [participantsModalOpen, setParticipantsModalOpen] = useState(false);
+  const [membersDirectory, setMembersDirectory] = useState([]);
   const [membersLoading, setMembersLoading] = useState(false);
   const [membersErr, setMembersErr] = useState('');
   const [members, setMembers] = useState([]);
@@ -128,6 +356,21 @@ export default function SchedulePage() {
   const [selectedMemberName, setSelectedMemberName] = useState('');
   const [selectedParticipantFunction, setSelectedParticipantFunction] = useState(PARTICIPANT_FUNCTIONS[0].roleTitle);
   const [participantSaving, setParticipantSaving] = useState(false);
+  const [participantOverlapModal, setParticipantOverlapModal] = useState(null);
+  const overlapSavePayloadRef = useRef(null);
+  const [supportMaterials, setSupportMaterials] = useState([]);
+  const [supportLoading, setSupportLoading] = useState(false);
+  const [supportErr, setSupportErr] = useState('');
+  const [supportSaving, setSupportSaving] = useState(false);
+  const [detailsNotes, setDetailsNotes] = useState('');
+  const [detailsSaving, setDetailsSaving] = useState(false);
+  const [detailsNotice, setDetailsNotice] = useState('');
+  const [supportDraft, setSupportDraft] = useState({
+    topic: '',
+    title: '',
+    fileUrl: '',
+    notes: '',
+  });
   const [songDraft, setSongDraft] = useState({
     title: '',
     version: '',
@@ -138,6 +381,7 @@ export default function SchedulePage() {
     youtubeUrl: '',
     chordUrl: '',
   });
+  const selectedServiceDate = selectedDay?.serviceDate;
 
   const parseLocalDate = (dateStr) => {
     if (!dateStr || typeof dateStr !== 'string') return null;
@@ -151,8 +395,9 @@ export default function SchedulePage() {
   const isAdminRole = roleKey === 'roleadmin' || roleKey === 'admin';
   const canWriteSongs = isAdminRole || ['ministro', 'liderlouvor', 'liderdelouvor', 'lidermidia', 'liderdemidia']
     .includes(roleKey);
-  const canWriteParticipants = isAdminRole || ['lidermidia', 'liderdemidia', 'liderlouvor', 'liderdelouvor', 'secretaria']
+  const canWriteParticipants = isAdminRole || ['lidermidia', 'liderdemidia', 'liderlouvor', 'liderdelouvor', 'secretaria', 'liderministeriodanca']
     .includes(roleKey);
+  const isDanceMinistryLeader = roleKey === 'liderministeriodanca';
   const canAccess = isAuthenticated && (
     MINISTRIES.includes(role) ||
     role === 'ADMIN' ||
@@ -160,8 +405,50 @@ export default function SchedulePage() {
     role === 'MEMBER' ||
     isAdminRole ||
     canWriteSongs ||
-    canWriteParticipants
+    canWriteParticipants ||
+    isDanceMinistryLeader
   );
+
+  const shellToneClass = useMemo(() => {
+    if (!isAuthenticated || !canAccess) return 'schedule-tone-neutral';
+    if (selectedDay?.ministryGroupKey) {
+      return GROUP_KEY_TO_TONE[selectedDay.ministryGroupKey] || 'schedule-tone-neutral';
+    }
+    const q = searchParams.get('area');
+    const code = q || activeArea || (Array.isArray(areas) && areas.length === 1 ? areas[0] : '');
+    return code ? toneClassFromAreaCode(code) : 'schedule-tone-neutral';
+  }, [isAuthenticated, canAccess, selectedDay, searchParams, activeArea, areas]);
+
+  useEffect(() => {
+    if (!canAccess) return;
+    const raw = searchParams.get('area');
+    if (raw == null || raw === '') {
+      return;
+    }
+    const known = MINISTRY_AREA_LINKS.some((x) => x.code === raw);
+    if (!known) {
+      if (location.pathname === '/app/escala') {
+        navigate('/app/escala', { replace: true });
+      }
+      return;
+    }
+    if (!isAdminRole) {
+      const allowed = Array.isArray(areas) && areas.includes(raw);
+      if (!allowed) {
+        const fixed = coerceActiveArea(areas, role, null);
+        setActiveArea(fixed);
+        if (location.pathname === '/app/escala') {
+          if (fixed) {
+            navigate(`/app/escala?area=${encodeURIComponent(fixed)}`, { replace: true });
+          } else {
+            navigate('/app/escala', { replace: true });
+          }
+        }
+        return;
+      }
+    }
+    if (raw !== activeArea) setActiveArea(raw);
+  }, [canAccess, searchParams, isAdminRole, areas, activeArea, setActiveArea, navigate, role, location.pathname]);
 
   useEffect(() => {
     if (!canAccess) return;
@@ -196,14 +483,22 @@ export default function SchedulePage() {
             : normalized;
 
           setAllSchedules(scheduleOnCultDays);
-          // If role is a ministry, only show that ministry.
-          // If ADMIN or LEADER, show all.
-          // If MEMBER, only show their own.
+          const ministryName = ministryNameForAreaCode(activeArea);
           let filtered = scheduleOnCultDays;
-          if (MINISTRIES.includes(role)) {
-            filtered = scheduleOnCultDays.filter(r => r.ministryName === role || r.personName === nome);
+          if (isAdminRole) {
+            filtered = ministryName
+              ? scheduleOnCultDays.filter((r) => r.ministryName === ministryName || r.personName === nome)
+              : scheduleOnCultDays;
+          } else if (activeArea) {
+            if (ministryName) {
+              filtered = scheduleOnCultDays.filter((r) => r.ministryName === ministryName || r.personName === nome);
+            } else if (role === 'MEMBER') {
+              filtered = scheduleOnCultDays.filter((r) => r.personName === nome);
+            }
+          } else if (isDanceMinistryLeader) {
+            filtered = scheduleOnCultDays.filter((r) => r.ministryName === 'Dança' || r.personName === nome);
           } else if (role === 'MEMBER') {
-            filtered = scheduleOnCultDays.filter(r => r.personName === nome);
+            filtered = scheduleOnCultDays.filter((r) => r.personName === nome);
           }
 
           setRows(filtered);
@@ -218,7 +513,25 @@ export default function SchedulePage() {
     return () => {
       cancelled = true;
     };
-  }, [canAccess, role, nome]);
+  }, [canAccess, role, nome, activeArea, isAdminRole, isDanceMinistryLeader]);
+
+  useEffect(() => {
+    if (!canAccess || !token) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await apiGet('/api/users/members', token);
+        if (!cancelled) {
+          setMembersDirectory(Array.isArray(data) ? data : []);
+        }
+      } catch {
+        if (!cancelled) setMembersDirectory([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [canAccess, token]);
 
   const getCultName = (dateStr) => {
     if (!dateStr || !events || events.length === 0) return 'Culto';
@@ -242,30 +555,19 @@ export default function SchedulePage() {
   };
 
   const getRoleEmoji = (roleTitle) => {
-    const t = (roleTitle || '').toLowerCase();
-    if (!t) return '🛠️';
-    if (t.includes('microfone') || t.includes('ministro') || t.includes('vocal') || t.includes('cantor')) return '🎤';
-    if (t.includes('violino') || t.includes('violinista')) return '🎻';
-    if (t.includes('violao') || t.includes('violão') || t.includes('guitarra') || t.includes('guitar')) return '🎸';
-    if (t.includes('teclado') || t.includes('piano')) return '🎹';
-    if (t.includes('bateria') || t.includes('baterista')) return '🥁';
-    if (t.includes('camera') || t.includes('câmera') || t.includes('film')) return '🎥';
-    if (t.includes('projecao') || t.includes('projeção') || t.includes('slide')) return '🖥️';
-    if (t.includes('som') || t.includes('audio') || t.includes('áudio')) return '🎚️';
-    if (t.includes('recepcao') || t.includes('recepção')) return '🤝';
-    if (t.includes('ministração') || t.includes('ministracao') || t.includes('preg') || t.includes('palavra')) return '📖';
-    return '🛠️';
+    const key = normalizeRoleTitleKey(roleTitle);
+    return ROLE_EMOJI_MAP.get(key) || '🛠️';
   };
 
   const fetchChatForSelectedDay = React.useCallback(async () => {
-    const dateParam = toIsoDateString(selectedDay?.serviceDate);
+    const dateParam = toIsoDateString(selectedServiceDate);
     if (!dateParam || !token) return [];
     const data = await apiGet(`/api/schedule/chat?date=${encodeURIComponent(dateParam)}`, token);
     return Array.isArray(data) ? data : [];
-  }, [selectedDay?.serviceDate, token]);
+  }, [selectedServiceDate, token]);
 
   useEffect(() => {
-    if (!selectedDay || activeTab !== 'chat' || !token) return;
+    if (!selectedServiceDate || activeTab !== 'chat' || !token) return;
     let cancelled = false;
     (async () => {
       try {
@@ -283,13 +585,13 @@ export default function SchedulePage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedDay?.serviceDate, activeTab, token, fetchChatForSelectedDay]);
+  }, [selectedServiceDate, activeTab, token, fetchChatForSelectedDay]);
 
   useEffect(() => {
     if (activeTab !== 'chat') return;
     shouldStickChatToBottomRef.current = true;
     chatNextScrollBehaviorRef.current = 'auto';
-  }, [selectedDay?.serviceDate, activeTab]);
+  }, [selectedServiceDate, activeTab]);
 
   const isChatNearBottom = React.useCallback(() => {
     const el = chatThreadRef.current;
@@ -319,14 +621,15 @@ export default function SchedulePage() {
   }, [chatMessages, chatSending, activeTab, scrollChatToBottom]);
 
   useEffect(() => {
-    if (!selectedDay || activeTab !== 'songs') return;
+    if (!selectedServiceDate || activeTab !== 'songs') return;
 
     let cancelled = false;
     (async () => {
       try {
         setSongsErr('');
         setSongsLoading(true);
-        const dateParam = toIsoDateString(selectedDay.serviceDate);
+        setSongExpandedId(null);
+        const dateParam = toIsoDateString(selectedServiceDate);
         const data = await apiGet(`/api/schedule/songs?date=${encodeURIComponent(dateParam)}`, token);
         if (!cancelled) setSongs(Array.isArray(data) ? data : []);
       } catch (e) {
@@ -339,9 +642,9 @@ export default function SchedulePage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedDay?.serviceDate, activeTab, token]);
+  }, [selectedServiceDate, activeTab, token]);
 
-  const refreshSongs = async (serviceDate, expandLast = false) => {
+  const refreshSongs = async (serviceDate) => {
     const dateParam = toIsoDateString(serviceDate);
     if (!dateParam) return;
     try {
@@ -350,9 +653,8 @@ export default function SchedulePage() {
       const data = await apiGet(`/api/schedule/songs?date=${encodeURIComponent(dateParam)}`, token);
       const list = Array.isArray(data) ? data : [];
       setSongs(list);
-      if (expandLast && list.length > 0) {
-        setSongExpandedId(list[list.length - 1].id);
-      }
+      // Mantém cards de música fechados após atualização da lista.
+      setSongExpandedId(null);
     } catch (e) {
       setSongsErr(e.message);
     } finally {
@@ -370,6 +672,102 @@ export default function SchedulePage() {
     const key = songIdentity(title, version);
     return songs.some(s => songIdentity(s.title, s.version || '') === key);
   };
+
+  const allSongTemplates = useMemo(() => {
+    const merged = [...librarySongs, ...songs, ...BASE_SONG_LIBRARY];
+    const unique = new Map();
+    merged.forEach((song) => {
+      const normalized = normalizeSongTemplate(song);
+      const key = songIdentity(normalized.title, normalized.version);
+      if (!normalized.title || unique.has(key)) return;
+      unique.set(key, normalized);
+    });
+    return Array.from(unique.values());
+  }, [librarySongs, songs]);
+
+  const songArtists = useMemo(() => {
+    const artists = Array.from(new Set(
+      allSongTemplates
+        .map((song) => String(song.artist || '').trim())
+        .filter(Boolean)
+    ));
+    artists.sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    return artists;
+  }, [allSongTemplates]);
+
+  const filteredSongTemplates = useMemo(() => {
+    const query = songSearch.trim().toLowerCase();
+    const list = allSongTemplates.filter((song) => {
+      const bySearch = !query || [song.title, song.artist, song.version]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(query));
+      const byArtist = songFilterArtist === 'all' || song.artist === songFilterArtist;
+      return bySearch && byArtist;
+    });
+
+    list.sort((a, b) => {
+      if (songSort === 'title-desc') return b.title.localeCompare(a.title, 'pt-BR');
+      if (songSort === 'artist-asc') return String(a.artist || '').localeCompare(String(b.artist || ''), 'pt-BR');
+      if (songSort === 'artist-desc') return String(b.artist || '').localeCompare(String(a.artist || ''), 'pt-BR');
+      return a.title.localeCompare(b.title, 'pt-BR');
+    });
+
+    return list;
+  }, [allSongTemplates, songFilterArtist, songSearch, songSort]);
+
+  const groupedRows = useMemo(() => {
+    const grouped = new Map();
+    rows.forEach((r) => {
+      const group = getMinistryGroup(r.ministryName);
+      const key = `${r.serviceDate}|${group.key}`;
+      const entry = grouped.get(key) || {
+        key,
+        serviceDate: r.serviceDate,
+        serviceName: r.serviceName,
+        ministryGroupKey: group.key,
+        ministryGroupLabel: group.label,
+        items: [],
+      };
+      entry.items.push(r);
+      grouped.set(key, entry);
+    });
+    return Array.from(grouped.values()).sort((a, b) => {
+      if (a.serviceDate === b.serviceDate) {
+        return a.ministryGroupLabel.localeCompare(b.ministryGroupLabel, 'pt-BR');
+      }
+      return String(a.serviceDate).localeCompare(String(b.serviceDate));
+    });
+  }, [rows]);
+
+  useEffect(() => {
+    if (!selectedDay) {
+      setDetailsNotes('');
+      setDetailsNotice('');
+      return;
+    }
+    const sameGroupSchedules = allSchedules.filter((s) => (
+      s.serviceDate === selectedDay.serviceDate
+      && getMinistryGroup(s.ministryName).key === selectedDay.ministryGroupKey
+    ));
+    const firstNote = sameGroupSchedules.find((s) => String(s.notes || '').trim())?.notes || '';
+    setDetailsNotes(firstNote);
+    setDetailsNotice('');
+  }, [selectedDay, allSchedules]);
+
+  const visibleTabs = useMemo(() => {
+    const groupKey = selectedDay?.ministryGroupKey;
+    if (groupKey === 'worship-media-dance') return ['details', 'songs', 'participants', 'chat'];
+    if (groupKey === 'kids-room') return ['details', 'materials', 'participants', 'chat'];
+    if (groupKey === 'diaconato') return ['details', 'participants', 'chat'];
+    if (groupKey === 'pregacao') return ['details', 'participants'];
+    return ['details', 'participants', 'chat'];
+  }, [selectedDay?.ministryGroupKey]);
+
+  useEffect(() => {
+    if (!visibleTabs.includes(activeTab)) {
+      setActiveTab('details');
+    }
+  }, [visibleTabs, activeTab]);
 
   useEffect(() => {
     if (!selectedDay || activeTab !== 'songs') return;
@@ -393,6 +791,26 @@ export default function SchedulePage() {
       cancelled = true;
     };
   }, [selectedDay, activeTab]);
+
+  const refreshSupportMaterials = useCallback(async (serviceDate, groupKey) => {
+    const dateParam = toIsoDateString(serviceDate);
+    if (!dateParam || !groupKey) return;
+    try {
+      setSupportErr('');
+      setSupportLoading(true);
+      const data = await apiGet(`/api/schedule/resources?date=${encodeURIComponent(dateParam)}&group=${encodeURIComponent(groupKey)}`, token);
+      setSupportMaterials(Array.isArray(data) ? data : []);
+    } catch (e) {
+      setSupportErr(e.message || 'Não foi possível carregar os materiais de apoio.');
+    } finally {
+      setSupportLoading(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (!selectedDay || activeTab !== 'materials') return;
+    void refreshSupportMaterials(selectedDay.serviceDate, selectedDay.ministryGroupKey);
+  }, [selectedDay, activeTab, refreshSupportMaterials]);
 
   useEffect(() => {
     if (!participantsModalOpen || !token) return;
@@ -460,19 +878,36 @@ export default function SchedulePage() {
     void sendChatNow();
   }
 
-  function openSongModal() {
+  function openSongModal(songToEdit = null, origin = 'manual') {
+    const keysByMinister = songToEdit ? parseKeysByMinister(songToEdit.keysByMinisterJson) : {};
     setSongDraft({
-      title: '',
-      version: '',
-      artist: '',
-      bpm: '',
-      songKey: '',
-      keysByMinister: {},
-      youtubeUrl: '',
-      chordUrl: '',
+      title: songToEdit?.title || '',
+      version: songToEdit?.version || '',
+      artist: songToEdit?.artist || '',
+      bpm: songToEdit?.bpm ?? '',
+      songKey: songToEdit?.songKey || '',
+      keysByMinister,
+      youtubeUrl: songToEdit?.youtubeUrl || '',
+      chordUrl: songToEdit?.chordUrl || '',
     });
+    setEditingSongId(songToEdit?.id || null);
+    setSongDraftOrigin(songToEdit ? 'edit' : origin);
     setSongModalOpen(true);
   }
+
+  const fetchLibrarySongs = useCallback(async () => {
+    try {
+      const data = await apiGet('/api/schedule/library-songs', token);
+      setLibrarySongs(Array.isArray(data) ? data : []);
+    } catch {
+      setLibrarySongs([]);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (!token || !canWriteSongs) return;
+    void fetchLibrarySongs();
+  }, [token, canWriteSongs, fetchLibrarySongs]);
 
   function openSongPicker() {
     if (!canWriteSongs) {
@@ -480,7 +915,13 @@ export default function SchedulePage() {
       return;
     }
     setSongSearch('');
+    setSongFilterArtist('all');
+    setSongSort('title-asc');
     setSongAddingKey(null);
+    setInternetSongUrl('');
+    setInternetSongErr('');
+    setInternetSearchOpen(false);
+    void fetchLibrarySongs();
     setSongPickerOpen(true);
   }
 
@@ -488,7 +929,90 @@ export default function SchedulePage() {
     setSongPickerOpen(false);
   }
 
+  async function handleSongInternetSearch() {
+    const url = String(internetSongUrl || '').trim();
+    if (!url) {
+      setInternetSongErr('Cole um link para pesquisar a música.');
+      return;
+    }
+
+    try {
+      setInternetSongLoading(true);
+      setInternetSongErr('');
+      let draft = {
+        title: '',
+        version: 'Internet',
+        artist: '',
+        bpm: '',
+        songKey: '',
+        keysByMinister: {},
+        youtubeUrl: '',
+        chordUrl: '',
+      };
+
+      const parsed = new URL(url);
+      const host = parsed.hostname.toLowerCase();
+      const isYouTube = host.includes('youtube.com') || host.includes('youtu.be');
+
+      if (isYouTube) {
+        const res = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(url)}`);
+        if (res.ok) {
+          const data = await res.json();
+          const rawFetchedTitle = String(data?.title || '');
+          const split = splitSongTitleAndArtist(cleanSongTitle(rawFetchedTitle));
+          const inferredVersion = detectSongVersion(rawFetchedTitle);
+          draft = {
+            ...draft,
+            title: split.title || titleFromUrlPath(url) || 'Música da internet',
+            artist: split.artist || '',
+            version: inferredVersion,
+            youtubeUrl: url,
+          };
+        } else {
+          draft = {
+            ...draft,
+            title: titleFromUrlPath(url) || 'Música da internet',
+            version: 'Original',
+            youtubeUrl: url,
+          };
+        }
+      } else {
+        const inferredVersion = detectSongVersion(url);
+        const cifraParsed = parseCifraFromUrl(url);
+        let fetchedKey = '';
+        try {
+          const preview = await apiGet(`/api/schedule/song-preview?url=${encodeURIComponent(url)}`, token);
+          fetchedKey = String(preview?.songKey || '').trim();
+        } catch {
+          fetchedKey = '';
+        }
+        draft = {
+          ...draft,
+          title: cifraParsed?.title || titleFromUrlPath(url) || 'Música da internet',
+          artist: cifraParsed?.artist || '',
+          version: inferredVersion,
+          songKey: fetchedKey,
+          chordUrl: url,
+        };
+      }
+
+      closeSongPicker();
+      openSongModal(null, 'internet');
+      setSongDraft((prev) => ({
+        ...prev,
+        ...draft,
+        keysByMinister: prev.keysByMinister || {},
+      }));
+    } catch {
+      setInternetSongErr('Não foi possível buscar a música por esse link.');
+    } finally {
+      setInternetSongLoading(false);
+    }
+  }
+
   function closeSongModal() {
+    setEditingSongId(null);
+    setSongDraftOrigin('manual');
     setSongModalOpen(false);
   }
 
@@ -499,11 +1023,19 @@ export default function SchedulePage() {
     }
     setParticipantSearch('');
     setMembersErr('');
+    const allowed = PARTICIPANT_FUNCTIONS.filter(
+      (f) => getMinistryGroup(f.ministryName).key === selectedDay?.ministryGroupKey
+    );
+    if (allowed.length > 0) {
+      setSelectedParticipantFunction(allowed[0].roleTitle);
+    }
     setParticipantsModalOpen(true);
   }
 
   function closeParticipantsModal() {
     setParticipantsModalOpen(false);
+    setParticipantOverlapModal(null);
+    overlapSavePayloadRef.current = null;
   }
 
   async function addSongFromTemplate(tpl) {
@@ -552,7 +1084,7 @@ export default function SchedulePage() {
         payload,
         token
       );
-      await refreshSongs(dateParam, true);
+      await refreshSongs(dateParam);
       closeSongPicker();
     } catch (e) {
       setSongsErr(e.message || 'Não foi possível adicionar a música.');
@@ -592,7 +1124,7 @@ export default function SchedulePage() {
       chordUrl: (songDraft.chordUrl || '').trim(),
     };
 
-    if (isSongAlreadyInRepertoire(payload.title, payload.version)) {
+    if (!editingSongId && isSongAlreadyInRepertoire(payload.title, payload.version)) {
       setSongsErr('Esta música já está no repertório desta escala.');
       return;
     }
@@ -601,12 +1133,27 @@ export default function SchedulePage() {
     songAddInFlightRef.current = true;
     try {
       setSongsErr('');
-      await apiPost(
-        `/api/schedule/songs?date=${encodeURIComponent(dateParam)}`,
-        payload,
-        token
-      );
-      await refreshSongs(dateParam, true);
+      if (editingSongId) {
+        await apiPut(`/api/schedule/songs/${editingSongId}`, payload, token);
+      } else {
+        await apiPost(
+          `/api/schedule/songs?date=${encodeURIComponent(dateParam)}`,
+          payload,
+          token
+        );
+        if (songDraftOrigin === 'manual' || songDraftOrigin === 'internet') {
+          try {
+            await apiPost('/api/schedule/library-songs', payload, token);
+            await fetchLibrarySongs();
+          } catch (libraryError) {
+            const msg = String(libraryError?.message || '');
+            if (!msg.toLowerCase().includes('já existe')) {
+              setSongsErr(`Música salva no dia, mas falhou ao salvar na biblioteca: ${msg || 'erro desconhecido'}`);
+            }
+          }
+        }
+      }
+      await refreshSongs(dateParam);
       closeSongModal();
     } catch (e) {
       setSongsErr(e.message || 'Não foi possível adicionar a música.');
@@ -615,30 +1162,98 @@ export default function SchedulePage() {
     }
   }
 
-  async function handleConfirm(e, id) {
-    e.stopPropagation();
+  async function handleRemoveSong(song) {
+    if (!song?.id || !selectedDay || !token) return;
+    if (!canWriteSongs) {
+      setSongsErr('Apenas Ministro, Líder de Louvor e Líder Mídia podem remover músicas.');
+      return;
+    }
     try {
-      await apiPost(`/api/schedule/${id}/confirm`, null, token);
-      setRows(prev => prev.map(r => r.id === id ? { ...r, confirmed: true, declined: false } : r));
-      alert('Presença confirmada! O líder do departamento foi notificado.');
+      setSongsErr('');
+      setSongDeletingId(song.id);
+      await apiDelete(`/api/schedule/songs/${song.id}`, token);
+      await refreshSongs(selectedDay.serviceDate);
     } catch (e) {
-      alert('Erro ao confirmar: ' + e.message);
+      setSongsErr(e.message || 'Não foi possível remover a música.');
+    } finally {
+      setSongDeletingId(null);
     }
   }
 
-  async function handleDecline(e, id) {
+  async function handleConfirmGroup(e, group) {
     e.stopPropagation();
+    const minePending = group.items.filter((item) => item.personName === nome && !item.confirmed && !item.declined);
+    if (minePending.length === 0) return;
+    try {
+      await Promise.all(minePending.map((item) => apiPost(`/api/schedule/${item.id}/confirm`, null, token)));
+      const pendingIds = new Set(minePending.map((item) => item.id));
+      setRows((prev) => prev.map((r) => (
+        pendingIds.has(r.id) ? { ...r, confirmed: true, declined: false } : r
+      )));
+      setAllSchedules((prev) => prev.map((r) => (
+        pendingIds.has(r.id) ? { ...r, confirmed: true, declined: false } : r
+      )));
+      alert('Presença confirmada! O líder do departamento foi notificado.');
+    } catch (errConfirm) {
+      alert(`Erro ao confirmar: ${errConfirm.message}`);
+    }
+  }
+
+  async function handleDeclineGroup(e, group) {
+    e.stopPropagation();
+    const minePending = group.items.filter((item) => item.personName === nome && !item.confirmed && !item.declined);
+    if (minePending.length === 0) return;
     if (!window.confirm('Tem certeza que não poderá participar desta escala?')) return;
     try {
-      await apiPost(`/api/schedule/${id}/decline`, null, token);
-      setRows(prev => prev.map(r => r.id === id ? { ...r, confirmed: false, declined: true } : r));
+      await Promise.all(minePending.map((item) => apiPost(`/api/schedule/${item.id}/decline`, null, token)));
+      const pendingIds = new Set(minePending.map((item) => item.id));
+      setRows((prev) => prev.map((r) => (
+        pendingIds.has(r.id) ? { ...r, confirmed: false, declined: true } : r
+      )));
+      setAllSchedules((prev) => prev.map((r) => (
+        pendingIds.has(r.id) ? { ...r, confirmed: false, declined: true } : r
+      )));
       alert('Recusa registrada. O líder será avisado.');
-    } catch (e) {
-      alert('Erro ao registrar recusa: ' + e.message);
+    } catch (errDecline) {
+      alert(`Erro ao registrar recusa: ${errDecline.message}`);
     }
   }
 
-  async function handleAddParticipantToSchedule() {
+  async function runParticipantPost(payload) {
+    const { personName, roleTitle, ministryName, serviceName, dateParam } = payload;
+    const saved = await apiPost(
+      `/api/schedule/participants?date=${encodeURIComponent(dateParam)}`,
+      {
+        personName,
+        roleTitle,
+        ministryName,
+        serviceName,
+      },
+      token
+    );
+    const normalizedSaved = {
+      ...saved,
+      serviceDate: toIsoDateString(saved?.serviceDate || dateParam),
+    };
+    setAllSchedules((prev) => [...prev, normalizedSaved]);
+    setRows((prev) => {
+      if (role === 'ADMIN' || role === 'LEADER') return [...prev, normalizedSaved];
+      if (MINISTRIES.includes(role)) {
+        if (normalizedSaved.ministryName === role || normalizedSaved.personName === nome) {
+          return [...prev, normalizedSaved];
+        }
+      } else if (isDanceMinistryLeader) {
+        if (normalizedSaved.ministryName === 'Dança' || normalizedSaved.personName === nome) {
+          return [...prev, normalizedSaved];
+        }
+      } else if (role === 'MEMBER' && normalizedSaved.personName === nome) {
+        return [...prev, normalizedSaved];
+      }
+      return prev;
+    });
+  }
+
+  async function handleSaveParticipantToSchedule() {
     if (!selectedDay || !token) return;
     if (!canWriteParticipants) {
       setMembersErr('Apenas Líder Mídia, Líder Louvor e Secretaria podem inserir participantes.');
@@ -651,52 +1266,67 @@ export default function SchedulePage() {
       return;
     }
 
-    const selectedFn = PARTICIPANT_FUNCTIONS.find(f => f.roleTitle === selectedParticipantFunction);
+    const allowedFunctions = PARTICIPANT_FUNCTIONS.filter(
+      (f) => getMinistryGroup(f.ministryName).key === selectedDay.ministryGroupKey
+    );
+    const selectedFn = allowedFunctions.find((f) => f.roleTitle === selectedParticipantFunction);
     if (!selectedFn) {
       setMembersErr('Selecione uma função válida.');
       return;
     }
 
+    const dateParam = toIsoDateString(selectedDay.serviceDate);
     const existsInDay = allSchedules.some(
       (s) =>
-        toIsoDateString(s.serviceDate) === toIsoDateString(selectedDay.serviceDate) &&
-        String(s.personName || '').toLowerCase() === personName.toLowerCase() &&
-        String(s.roleTitle || '').toLowerCase() === selectedFn.roleTitle.toLowerCase()
+        toIsoDateString(s.serviceDate) === dateParam &&
+        normalizeSchedulePersonKey(s.personName) === normalizeSchedulePersonKey(personName) &&
+        String(s.roleTitle || '').toLowerCase() === String(selectedFn.roleTitle || '').toLowerCase() &&
+        normalizeMinistryKey(s.ministryName) === normalizeMinistryKey(selectedFn.ministryName)
     );
     if (existsInDay) {
       setMembersErr('Este participante já está escalado nesta função para este dia.');
       return;
     }
 
+    const otherAssignmentsSameDay = allSchedules.filter((s) => {
+      if (toIsoDateString(s.serviceDate) !== dateParam) return false;
+      if (normalizeSchedulePersonKey(s.personName) !== normalizeSchedulePersonKey(personName)) return false;
+      const sameSlot =
+        normalizeMinistryKey(s.ministryName) === normalizeMinistryKey(selectedFn.ministryName) &&
+        String(s.roleTitle || '').toLowerCase() === String(selectedFn.roleTitle || '').toLowerCase();
+      return !sameSlot;
+    });
+
+    if (otherAssignmentsSameDay.length > 0) {
+      overlapSavePayloadRef.current = {
+        personName,
+        roleTitle: selectedFn.roleTitle,
+        ministryName: selectedFn.ministryName,
+        serviceName: selectedDay.serviceName || getCultName(selectedDay.serviceDate),
+        dateParam,
+      };
+      window.alert(
+        'Atenção: esta pessoa já está escalada em outro ministério neste mesmo dia. Confira o aviso na janela seguinte antes de confirmar.'
+      );
+      setParticipantOverlapModal({
+        personName,
+        conflicts: otherAssignmentsSameDay.map((c) => ({
+          ministryName: c.ministryName,
+          roleTitle: c.roleTitle,
+        })),
+      });
+      return;
+    }
+
     try {
       setParticipantSaving(true);
       setMembersErr('');
-      const dateParam = toIsoDateString(selectedDay.serviceDate);
-      const saved = await apiPost(
-        `/api/schedule/participants?date=${encodeURIComponent(dateParam)}`,
-        {
-          personName,
-          roleTitle: selectedFn.roleTitle,
-          ministryName: selectedFn.ministryName,
-          serviceName: selectedDay.serviceName || getCultName(selectedDay.serviceDate),
-        },
-        token
-      );
-      const normalizedSaved = {
-        ...saved,
-        serviceDate: toIsoDateString(saved?.serviceDate || dateParam),
-      };
-      setAllSchedules(prev => [...prev, normalizedSaved]);
-      setRows(prev => {
-        if (role === 'ADMIN' || role === 'LEADER') return [...prev, normalizedSaved];
-        if (MINISTRIES.includes(role)) {
-          if (normalizedSaved.ministryName === role || normalizedSaved.personName === nome) {
-            return [...prev, normalizedSaved];
-          }
-        } else if (role === 'MEMBER' && normalizedSaved.personName === nome) {
-          return [...prev, normalizedSaved];
-        }
-        return prev;
+      await runParticipantPost({
+        personName,
+        roleTitle: selectedFn.roleTitle,
+        ministryName: selectedFn.ministryName,
+        serviceName: selectedDay.serviceName || getCultName(selectedDay.serviceDate),
+        dateParam,
       });
       closeParticipantsModal();
     } catch (e) {
@@ -706,9 +1336,99 @@ export default function SchedulePage() {
     }
   }
 
+  function cancelParticipantOverlapSave() {
+    setParticipantOverlapModal(null);
+    overlapSavePayloadRef.current = null;
+  }
+
+  async function confirmParticipantOverlapSave() {
+    const payload = overlapSavePayloadRef.current;
+    if (!payload || !token) {
+      cancelParticipantOverlapSave();
+      return;
+    }
+    try {
+      setParticipantSaving(true);
+      setMembersErr('');
+      await runParticipantPost(payload);
+      setParticipantOverlapModal(null);
+      overlapSavePayloadRef.current = null;
+      closeParticipantsModal();
+    } catch (e) {
+      setMembersErr(e.message || 'Não foi possível inserir o participante.');
+    } finally {
+      setParticipantSaving(false);
+    }
+  }
+
+  async function handleAddSupportMaterial(e) {
+    e.preventDefault();
+    if (!selectedDay || !token) return;
+    if (!canWriteSongs && !canWriteParticipants) {
+      setSupportErr('Sem permissão para adicionar material de apoio.');
+      return;
+    }
+    const payload = {
+      topic: String(supportDraft.topic || '').trim(),
+      title: String(supportDraft.title || '').trim(),
+      fileUrl: String(supportDraft.fileUrl || '').trim(),
+      notes: String(supportDraft.notes || '').trim(),
+    };
+    if (!payload.title) {
+      setSupportErr('Informe o título do material.');
+      return;
+    }
+    try {
+      setSupportErr('');
+      setSupportSaving(true);
+      const dateParam = toIsoDateString(selectedDay.serviceDate);
+      await apiPost(
+        `/api/schedule/resources?date=${encodeURIComponent(dateParam)}&group=${encodeURIComponent(selectedDay.ministryGroupKey)}`,
+        payload,
+        token
+      );
+      setSupportDraft({ topic: payload.topic, title: '', fileUrl: '', notes: '' });
+      await refreshSupportMaterials(selectedDay.serviceDate, selectedDay.ministryGroupKey);
+    } catch (e) {
+      setSupportErr(e.message || 'Não foi possível salvar o material.');
+    } finally {
+      setSupportSaving(false);
+    }
+  }
+
+  async function handleSaveDetailsNotes() {
+    if (!selectedDay || !token) return;
+    try {
+      setDetailsSaving(true);
+      setDetailsNotice('');
+      const dateParam = toIsoDateString(selectedDay.serviceDate);
+      await apiPut(
+        `/api/schedule/notes?date=${encodeURIComponent(dateParam)}&group=${encodeURIComponent(selectedDay.ministryGroupKey)}`,
+        { notes: detailsNotes },
+        token
+      );
+      setAllSchedules((prev) => prev.map((s) => {
+        const sameGroup = s.serviceDate === selectedDay.serviceDate
+          && getMinistryGroup(s.ministryName).key === selectedDay.ministryGroupKey;
+        return sameGroup ? { ...s, notes: detailsNotes } : s;
+      }));
+      setRows((prev) => prev.map((s) => {
+        const sameGroup = s.serviceDate === selectedDay.serviceDate
+          && getMinistryGroup(s.ministryName).key === selectedDay.ministryGroupKey;
+        return sameGroup ? { ...s, notes: detailsNotes } : s;
+      }));
+      setDetailsNotice('Alterações salvas.');
+      setTimeout(() => setDetailsNotice(''), 2500);
+    } catch (e) {
+      setDetailsNotice(e.message || 'Falha ao salvar alterações.');
+    } finally {
+      setDetailsSaving(false);
+    }
+  }
+
   if (!isAuthenticated) {
     return (
-      <ScheduleShell>
+      <ScheduleShell toneClass="schedule-tone-neutral">
         <div className="page schedule-page-container centered-layout schedule-page-bg">
           <div className="schedule-content-wrapper">
             <h1>Minhas Escalas</h1>
@@ -723,7 +1443,7 @@ export default function SchedulePage() {
 
   if (!canAccess) {
     return (
-      <ScheduleShell>
+      <ScheduleShell toneClass="schedule-tone-neutral">
         <div className="page schedule-page-container centered-layout schedule-page-bg">
           <div className="schedule-content-wrapper">
             <h1>Minhas Escalas</h1>
@@ -738,12 +1458,18 @@ export default function SchedulePage() {
 
   // Visualização de Detalhes
   if (selectedDay) {
-    const daySchedules = allSchedules.filter(s => s.serviceDate === selectedDay.serviceDate);
+    const daySchedules = allSchedules.filter((s) => (
+      s.serviceDate === selectedDay.serviceDate
+      && getMinistryGroup(s.ministryName).key === selectedDay.ministryGroupKey
+    ));
+    const allowedParticipantFunctions = PARTICIPANT_FUNCTIONS.filter(
+      (f) => getMinistryGroup(f.ministryName).key === selectedDay.ministryGroupKey
+    );
     const event = getEventByDate(selectedDay.serviceDate);
     const cultName = selectedDay.serviceName || getCultName(selectedDay.serviceDate);
 
     return (
-      <ScheduleShell>
+      <ScheduleShell toneClass={shellToneClass}>
         <div className="page schedule-page-container schedule-page-bg">
           <button className="btn sm mb-1" style={{ borderRadius: '12px' }} onClick={() => setSelectedDay(null)}>← Voltar para escalas</button>
           <div className="schedule-detail-header">
@@ -751,14 +1477,30 @@ export default function SchedulePage() {
             <p className="page-lead" style={{ fontSize: '1.2rem', fontWeight: '600', color: 'var(--blue)' }}>
               {(parseLocalDate(selectedDay.serviceDate) || new Date(selectedDay.serviceDate)).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' })}
             </p>
+            <p className="page-lead" style={{ marginTop: '-0.5rem', fontWeight: '700' }}>
+              Escala: {selectedDay.ministryGroupLabel}
+            </p>
           </div>
 
           <div className="tab-container">
             <div className="tabs">
-              <button className={`tab-btn ${activeTab === 'details' ? 'active' : ''}`} onClick={() => setActiveTab('details')}>Detalhes</button>
-              <button className={`tab-btn ${activeTab === 'songs' ? 'active' : ''}`} onClick={() => setActiveTab('songs')}>Músicas</button>
-              <button className={`tab-btn ${activeTab === 'participants' ? 'active' : ''}`} onClick={() => setActiveTab('participants')}>Participantes</button>
-              <button className={`tab-btn ${activeTab === 'chat' ? 'active' : ''}`} onClick={() => setActiveTab('chat')}>Chat</button>
+              {visibleTabs.includes('details') && (
+                <button className={`tab-btn ${activeTab === 'details' ? 'active' : ''}`} onClick={() => setActiveTab('details')}>Detalhes</button>
+              )}
+              {visibleTabs.includes('songs') && (
+                <button className={`tab-btn ${activeTab === 'songs' ? 'active' : ''}`} onClick={() => setActiveTab('songs')}>Músicas</button>
+              )}
+              {visibleTabs.includes('materials') && (
+                <button className={`tab-btn ${activeTab === 'materials' ? 'active' : ''}`} onClick={() => setActiveTab('materials')}>Material de Apoio</button>
+              )}
+              {visibleTabs.includes('participants') && (
+                <button className={`tab-btn ${activeTab === 'participants' ? 'active' : ''}`} onClick={() => setActiveTab('participants')}>Participantes</button>
+              )}
+              {visibleTabs.includes('chat') && (
+                <button className={`tab-btn ${activeTab === 'chat' ? 'active' : ''}`} onClick={() => setActiveTab('chat')}>
+                  {selectedDay.ministryGroupKey === 'diaconato' ? 'Informações adicionais' : 'Chat'}
+                </button>
+              )}
             </div>
 
             <div className={`tab-content ${activeTab === 'chat' ? 'is-chat' : ''}`}>
@@ -782,6 +1524,31 @@ export default function SchedulePage() {
                       <span className="cult-info-label">📝 Descrição</span>
                       <span className="cult-info-value">{event ? event.description : 'Culto de celebração e louvor.'}</span>
                     </div>
+                  </div>
+                  <div className="songs-form" style={{ marginTop: '1rem' }}>
+                    <div className="songs-form-row">
+                      <label>Observações</label>
+                      <input
+                        value={detailsNotes}
+                        onChange={(e) => setDetailsNotes(e.target.value)}
+                        placeholder="Ex: orientações gerais, ordem de apoio, observações do culto..."
+                      />
+                    </div>
+                    <div className="songs-form-actions">
+                      <button
+                        className="btn sm song-save-btn save-main-btn"
+                        type="button"
+                        disabled={detailsSaving}
+                        onClick={() => void handleSaveDetailsNotes()}
+                      >
+                        {detailsSaving ? 'Salvando...' : 'Salvar alterações'}
+                      </button>
+                    </div>
+                    {detailsNotice && (
+                      <p className="muted" style={{ color: detailsNotice.includes('Falha') ? 'var(--danger)' : 'var(--blue-dark)', fontWeight: 700 }}>
+                        {detailsNotice}
+                      </p>
+                    )}
                   </div>
                 </div>
               )}
@@ -852,6 +1619,34 @@ export default function SchedulePage() {
                                 </a>
                               )}
                             </div>
+
+                            {canWriteSongs && (
+                              <div className="song-card-right song-card-right-bottom">
+                                <div className="song-card-actions">
+                                  <button
+                                    className="song-card-action-btn edit"
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openSongModal(s);
+                                    }}
+                                  >
+                                    Editar
+                                  </button>
+                                  <button
+                                    className="song-card-action-btn danger"
+                                    type="button"
+                                    disabled={songDeletingId === s.id}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleRemoveSong(s);
+                                    }}
+                                  >
+                                    {songDeletingId === s.id ? 'Removendo...' : 'Remover'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -887,13 +1682,28 @@ export default function SchedulePage() {
                           value={songSearch}
                           onChange={(e) => setSongSearch(e.target.value)}
                         />
+                        <div className="songs-picker-filters">
+                          <select
+                            value={songFilterArtist}
+                            onChange={(e) => setSongFilterArtist(e.target.value)}
+                          >
+                            <option value="all">Todos os artistas</option>
+                            {songArtists.map((artist) => (
+                              <option key={artist} value={artist}>{artist}</option>
+                            ))}
+                          </select>
+                          <select
+                            value={songSort}
+                            onChange={(e) => setSongSort(e.target.value)}
+                          >
+                            <option value="title-asc">Titulo (A-Z)</option>
+                            <option value="title-desc">Titulo (Z-A)</option>
+                            <option value="artist-asc">Artista (A-Z)</option>
+                            <option value="artist-desc">Artista (Z-A)</option>
+                          </select>
+                        </div>
                         <div className="songs-picker-list">
-                          {SONG_LIBRARY
-                            .filter(s => {
-                              const q = songSearch.trim().toLowerCase();
-                              if (!q) return true;
-                              return (s.title || '').toLowerCase().includes(q) || (s.artist || '').toLowerCase().includes(q);
-                            })
+                          {filteredSongTemplates
                             .map((s) => {
                               const alreadyAdded = isSongAlreadyInRepertoire(s.title, s.version);
                               const rowKey = songIdentity(s.title, s.version);
@@ -917,15 +1727,56 @@ export default function SchedulePage() {
                                     {s.version || '—'} • {s.artist || '—'}
                                     {alreadyAdded ? ' • Já no repertório' : ''}
                                   </div>
+                                  <div className="songs-picker-meta">
+                                    <span className="songs-picker-chip">
+                                      BPM: {s.bpm ?? '—'}
+                                    </span>
+                                    <span className="songs-picker-chip">
+                                      Tom: {s.songKey || '—'}
+                                    </span>
+                                    {s.youtubeUrl && <span className="songs-picker-chip">YouTube</span>}
+                                    {s.chordUrl && <span className="songs-picker-chip">Cifra</span>}
+                                  </div>
                                 </button>
                               );
                             })}
+                          {filteredSongTemplates.length === 0 && (
+                            <p className="muted">Nenhuma música encontrada com esses filtros.</p>
+                          )}
                         </div>
                         <div className="songs-picker-actions">
-                          <button className="btn sm" type="button" onClick={() => { closeSongPicker(); openSongModal(); }}>
-                            Adicionar manualmente
+                          <button
+                            className="btn sm"
+                            type="button"
+                            onClick={() => setInternetSearchOpen((v) => !v)}
+                          >
+                            🌐 Pesquisar na internet
+                          </button>
+                          <button className="btn sm song-save-btn" type="button" onClick={() => { closeSongPicker(); openSongModal(null, 'manual'); }}>
+                            Adicionar
                           </button>
                         </div>
+                        {internetSearchOpen && (
+                          <div className="songs-web-search-box">
+                            <label className="songs-web-search-label">Cole o link da música</label>
+                            <div className="songs-web-search-row">
+                              <input
+                                value={internetSongUrl}
+                                onChange={(e) => setInternetSongUrl(e.target.value)}
+                                placeholder="https://youtube.com/... ou link da cifra"
+                              />
+                              <button
+                                className="btn sm song-save-btn"
+                                type="button"
+                                disabled={internetSongLoading}
+                                onClick={() => void handleSongInternetSearch()}
+                              >
+                                {internetSongLoading ? 'Buscando...' : 'Buscar'}
+                              </button>
+                            </div>
+                            {internetSongErr && <p className="form-error" style={{ marginTop: '0.5rem' }}>{internetSongErr}</p>}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -935,7 +1786,9 @@ export default function SchedulePage() {
                   <div className="songs-modal-overlay" onClick={closeSongModal}>
                     <div className="songs-modal" onClick={(e) => e.stopPropagation()}>
                       <div className="songs-modal-head">
-                        <div className="songs-modal-title">Adicionar Música</div>
+                        <div className="songs-modal-title">
+                          {editingSongId ? 'Editar música' : 'Adicionar música'}
+                        </div>
                         <button className="songs-modal-close" type="button" onClick={closeSongModal}>×</button>
                       </div>
                       <form className="songs-form" onSubmit={handleAddSong}>
@@ -988,11 +1841,87 @@ export default function SchedulePage() {
                         </div>
                         <div className="songs-form-actions">
                           <button className="btn sm" type="button" onClick={closeSongModal}>Cancelar</button>
-                          <button className="btn primary sm" type="submit">Adicionar</button>
+                          <button className="btn sm song-save-btn" type="submit">
+                            {editingSongId ? 'Salvar alterações' : 'Salvar música'}
+                          </button>
                         </div>
                       </form>
                     </div>
                   </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'materials' && (
+              <div className="tab-pane">
+                <h2>Material de apoio</h2>
+                {supportLoading && <p className="muted">Carregando materiais...</p>}
+                {supportErr && <p className="form-error">{supportErr}</p>}
+
+                {supportMaterials.length > 0 && (
+                  <div className="songs-list">
+                    {supportMaterials.map((m) => (
+                      <div key={m.id} className="song-card">
+                        <div className="song-title">{m.title}</div>
+                        {m.topic && <div className="song-version">Tema: {m.topic}</div>}
+                        {m.notes && <p className="muted" style={{ marginTop: '0.6rem' }}>{m.notes}</p>}
+                        {m.fileUrl && (
+                          <div className="song-links" style={{ marginTop: '0.75rem' }}>
+                            <a className="song-link" href={m.fileUrl} target="_blank" rel="noopener noreferrer">
+                              Abrir / baixar material
+                            </a>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {!supportLoading && supportMaterials.length === 0 && (
+                  <p className="muted">Nenhum material de apoio cadastrado para este culto.</p>
+                )}
+
+                {(canWriteSongs || canWriteParticipants) && (
+                  <form className="songs-form" onSubmit={handleAddSupportMaterial} style={{ marginTop: '1rem' }}>
+                    <div className="songs-form-row">
+                      <label>Sobre o que será pregado</label>
+                      <input
+                        value={supportDraft.topic}
+                        onChange={(e) => setSupportDraft((v) => ({ ...v, topic: e.target.value }))}
+                        placeholder="Tema da aula / ministração infantil"
+                      />
+                    </div>
+                    <div className="songs-form-row">
+                      <label>Título do material</label>
+                      <input
+                        value={supportDraft.title}
+                        onChange={(e) => setSupportDraft((v) => ({ ...v, title: e.target.value }))}
+                        placeholder="Ex: Atividade para imprimir"
+                        required
+                      />
+                    </div>
+                    <div className="songs-form-row">
+                      <label>Link da imagem/arquivo</label>
+                      <input
+                        value={supportDraft.fileUrl}
+                        onChange={(e) => setSupportDraft((v) => ({ ...v, fileUrl: e.target.value }))}
+                        placeholder="https://..."
+                      />
+                    </div>
+                    <div className="songs-form-row">
+                      <label>Observações</label>
+                      <input
+                        value={supportDraft.notes}
+                        onChange={(e) => setSupportDraft((v) => ({ ...v, notes: e.target.value }))}
+                        placeholder="Instruções para impressão ou uso em sala"
+                      />
+                    </div>
+                    <div className="songs-form-actions">
+                      <button className="btn sm song-save-btn" type="submit" disabled={supportSaving}>
+                        {supportSaving ? 'Salvando...' : 'Salvar material'}
+                      </button>
+                    </div>
+                  </form>
                 )}
               </div>
             )}
@@ -1017,19 +1946,28 @@ export default function SchedulePage() {
                     </div>
                   ))}
                 </div>
-                <div className="tab-pane-actions">
+                <div className="tab-pane-actions participants-tab-actions">
                   {!canWriteParticipants && (
                     <p className="muted">
                       Somente Líder Mídia, Líder Louvor e Secretaria podem inserir participantes.
                     </p>
                   )}
+                  {canWriteParticipants ? (
+                    <button
+                      type="button"
+                      className="btn primary schedule-participants-save-btn"
+                      onClick={openParticipantsModal}
+                    >
+                      Salvar na escala
+                    </button>
+                  ) : null}
                   <button
                     className={`participants-fab ${!canWriteParticipants ? 'disabled' : ''}`}
                     type="button"
                     onClick={openParticipantsModal}
                     aria-label="Adicionar participante"
                     disabled={!canWriteParticipants}
-                    title={!canWriteParticipants ? 'Somente Líder Mídia, Líder Louvor e Secretaria podem inserir participantes.' : 'Adicionar participante'}
+                    title={!canWriteParticipants ? 'Somente Líder Mídia, Líder Louvor e Secretaria podem inserir participantes.' : 'Abrir formulário para salvar na escala'}
                   >
                     +
                   </button>
@@ -1132,9 +2070,9 @@ export default function SchedulePage() {
                         value={selectedParticipantFunction}
                         onChange={(e) => setSelectedParticipantFunction(e.target.value)}
                       >
-                        {PARTICIPANT_FUNCTIONS.map((f) => (
+                        {allowedParticipantFunctions.map((f) => (
                           <option key={`${f.ministryName}-${f.roleTitle}`} value={f.roleTitle}>
-                            {f.ministryName} - {f.roleTitle}
+                            {f.emoji} {f.ministryName} - {f.roleTitle}
                           </option>
                         ))}
                       </select>
@@ -1145,15 +2083,57 @@ export default function SchedulePage() {
                         className="btn primary sm"
                         type="button"
                         disabled={participantSaving || !selectedMemberName}
-                        onClick={handleAddParticipantToSchedule}
+                        onClick={handleSaveParticipantToSchedule}
                       >
-                        {participantSaving ? 'Adicionando...' : 'Adicionar'}
+                        {participantSaving ? 'Salvando…' : 'Salvar na escala'}
                       </button>
                     </div>
                   </div>
                 </div>
               </div>
             )}
+            {participantOverlapModal ? (
+              <div
+                className="schedule-overlap-modal-overlay"
+                role="presentation"
+                onClick={cancelParticipantOverlapSave}
+              >
+                <div
+                  className="schedule-overlap-modal"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="schedule-overlap-title"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <h3 id="schedule-overlap-title">Escala em dois lugares?</h3>
+                  <p>
+                    <strong>{participantOverlapModal.personName}</strong> já está escalada(o) neste dia em outro
+                    ministério. Tem certeza de que deseja escalar esta pessoa em <strong>dois</strong> lugares no mesmo
+                    culto?
+                  </p>
+                  <ul className="schedule-overlap-list">
+                    {participantOverlapModal.conflicts.map((c, idx) => (
+                      <li key={`${c.ministryName}-${c.roleTitle}-${idx}`}>
+                        {c.ministryName || '—'} — {c.roleTitle || 'Função'}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="schedule-overlap-actions">
+                    <button type="button" className="btn sm" onClick={cancelParticipantOverlapSave}>
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      className="btn primary sm"
+                      disabled={participantSaving}
+                      onClick={() => void confirmParticipantOverlapSave()}
+                    >
+                      {participantSaving ? 'Salvando…' : 'Sim, escalar mesmo assim'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
             </div>
           </div>
         </div>
@@ -1162,83 +2142,123 @@ export default function SchedulePage() {
   }
 
   return (
-    <ScheduleShell>
+    <ScheduleShell toneClass={shellToneClass}>
       <div className="page schedule-page-container centered-layout schedule-page-bg">
         <div className="schedule-content-wrapper">
           <h1>Minhas Escalas</h1>
           <p className="page-lead">Confira suas escalas e confirme sua participação.</p>
-          
+
           <div className="schedule-stage">
             {loading && <p>Carregando escalas…</p>}
             {err && <p className="form-error">{err}</p>}
 
-            {!loading && rows.length === 0 && (
+            {!loading && groupedRows.length === 0 && (
               <div className="notice-info" style={{ padding: '2rem' }}>
                 <p>Você não possui escalas de trabalho atribuídas no momento.</p>
               </div>
             )}
 
-            <div className={`schedule-horizontal-scroll ${rows.length <= 3 ? 'justify-center' : ''}`}>
-              {rows.map((r) => {
-                const isMine = r.personName === nome;
-                const cultName = r.serviceName || getCultName(r.serviceDate);
-                const dateObj = parseLocalDate(r.serviceDate) || new Date(r.serviceDate);
+            <div className={`schedule-horizontal-scroll ${groupedRows.length <= 3 ? 'justify-center' : ''}`}>
+              {groupedRows.map((group) => {
+                const cultName = group.serviceName || getCultName(group.serviceDate);
+                const dateObj = parseLocalDate(group.serviceDate) || new Date(group.serviceDate);
                 const formattedDate = dateObj.toLocaleDateString('pt-BR', {
                   weekday: 'long',
                   day: '2-digit',
                   month: 'long',
                 });
+                const myItems = group.items.filter((item) => item.personName === nome);
+                const isWorshipGroup = group.ministryGroupKey === 'worship-media-dance';
+                const isMine = myItems.length > 0;
+                const assignedMembers = Array.from(new Map(
+                  group.items.map((item) => {
+                    const match = membersDirectory.find(
+                      (member) => String(member.nome || '').toLowerCase() === String(item.personName || '').toLowerCase()
+                    );
+                    return [String(item.personName || '').toLowerCase(), {
+                      name: item.personName,
+                      photoUrl: match?.photoUrl || '',
+                      roleTitle: item.roleTitle || '',
+                    }];
+                  })
+                ).values());
+                const pendingMine = myItems.filter((item) => !item.confirmed && !item.declined);
+                const hasDeclinedMine = myItems.some((item) => item.declined);
+                const hasConfirmedMine = myItems.length > 0 && myItems.every((item) => item.confirmed);
+                const statusText = hasConfirmedMine
+                  ? '✓ Confirmado'
+                  : hasDeclinedMine
+                    ? '✗ Não participará'
+                    : '⌛ Pendente';
+                const statusClass = hasConfirmedMine
+                  ? 'status-confirmed'
+                  : hasDeclinedMine
+                    ? 'status-declined'
+                    : 'status-pending';
 
                 return (
-                  <div 
-                    key={r.id} 
-                    className={`schedule-card-horizontal ${isMine ? 'is-mine' : ''}`}
-                    onClick={() => setSelectedDay(r)}
+                  <div
+                    key={group.key}
+                    className={`schedule-card-horizontal schedule-group-${group.ministryGroupKey} ${isMine ? 'is-mine' : ''}`}
+                    onClick={() => setSelectedDay(group)}
                   >
-                  <div className="schedule-card-header">
-                    <span className="schedule-date">{formattedDate}</span>
-                    <span className="schedule-ministry-tag">{r.ministryName}</span>
-                  </div>
-                  
-                  <h3 className="schedule-cult-name">{cultName}</h3>
-                  
-                  <div className="schedule-info-row">
-                    <strong>👤 Função:</strong> {r.roleTitle || '—'}
-                  </div>
-                  
-                  <div className="schedule-info-row">
-                    <strong>📍 Responsável:</strong> {r.personName}
-                    {isMine && <span className="tag-local" style={{ fontSize: '0.6rem', marginLeft: '0.5rem', padding: '0.2rem 0.6rem', borderRadius: '8px' }}>VOCÊ</span>}
-                  </div>
+                    <div className="schedule-card-header">
+                      <span className="schedule-date">{formattedDate}</span>
+                      <span className="schedule-ministry-tag">{group.ministryGroupLabel}</span>
+                    </div>
 
-                     <div className="schedule-status-badge">
-                       {r.confirmed ? (
-                         <span className="status-confirmed">✓ Confirmado</span>
-                       ) : r.declined ? (
-                         <span className="status-declined">✗ Não participará</span>
-                       ) : (
-                         <span className="status-pending">⌛ Pendente</span>
-                       )}
-                     </div>
+                    <h3 className="schedule-cult-name">{cultName}</h3>
 
-                     {isMine && !r.confirmed && !r.declined && (
-                       <div className="schedule-footer" style={{ display: 'flex', gap: '0.5rem' }}>
-                         <button 
-                           className="btn primary sm" 
-                           style={{ flex: 1 }}
-                           onClick={(e) => handleConfirm(e, r.id)}
-                         >
-                           Confirmar
-                         </button>
-                         <button 
-                           className="btn sm" 
-                           style={{ flex: 1, backgroundColor: '#f5f5f5', color: '#666' }}
-                           onClick={(e) => handleDecline(e, r.id)}
-                         >
-                           Não participarei
-                         </button>
-                       </div>
-                     )}
+                    <div className="schedule-info-row">
+                      <strong>👥 Participantes:</strong>
+                      <div className="schedule-assigned-avatars">
+                        {assignedMembers.map((member) => (
+                          member.photoUrl ? (
+                            <img
+                              key={member.name}
+                              className="schedule-assigned-avatar-img"
+                              src={member.photoUrl}
+                              alt={member.name}
+                              title={`${member.name}${member.roleTitle ? ` • ${member.roleTitle}` : ''}`}
+                            />
+                          ) : (
+                            <span
+                              key={member.name}
+                              className="schedule-assigned-avatar-fallback"
+                              title={`${member.name}${member.roleTitle ? ` • ${member.roleTitle}` : ''}`}
+                            >
+                              {getInitials(member.name)}
+                            </span>
+                          )
+                        ))}
+                      </div>
+                      {isMine && <span className="tag-local" style={{ fontSize: '0.6rem', marginLeft: '0.5rem', padding: '0.2rem 0.6rem', borderRadius: '8px' }}>VOCÊ</span>}
+                    </div>
+
+                    {isMine && isWorshipGroup && (
+                      <div className="schedule-status-badge">
+                        <span className={statusClass}>{statusText}</span>
+                      </div>
+                    )}
+
+                    {isMine && isWorshipGroup && pendingMine.length > 0 && (
+                      <div className="schedule-footer" style={{ display: 'flex', gap: '0.5rem' }}>
+                        <button
+                          className="btn primary sm"
+                          style={{ flex: 1 }}
+                          onClick={(e) => void handleConfirmGroup(e, group)}
+                        >
+                          Confirmar
+                        </button>
+                        <button
+                          className="btn sm"
+                          style={{ flex: 1, backgroundColor: '#f5f5f5', color: '#666' }}
+                          onClick={(e) => void handleDeclineGroup(e, group)}
+                        >
+                          Não participarei
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}

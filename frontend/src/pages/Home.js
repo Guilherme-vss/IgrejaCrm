@@ -9,7 +9,7 @@ export default function Home() {
       <div className="home-content">
         <img
           className="home-logo"
-          src={`${process.env.PUBLIC_URL}/church-logo.svg`}
+          src="/church-logo.png"
           alt={`Logo ${CHURCH_NAME}`}
         />
         <h1>{CHURCH_NAME}</h1>
@@ -29,9 +29,14 @@ export default function Home() {
           ))}
         </p>
         <p className="home-welcome">Bem-vindo. Este é um lugar de fé, esperança e comunhão.</p>
-        <Link to="/app" className="btn home-cta">
-          Conhecer
-        </Link>
+        <div className="home-actions">
+          <Link to="/app" className="btn home-cta">
+            Área da igreja
+          </Link>
+          <Link to="/app/conheca" className="btn home-cta home-cta--secondary">
+            Conheça-nos
+          </Link>
+        </div>
       </div>
     </div>
   );

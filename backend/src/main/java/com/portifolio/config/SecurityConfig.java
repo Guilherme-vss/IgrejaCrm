@@ -38,6 +38,8 @@ public class SecurityConfig {
         CorsConfiguration config = new CorsConfiguration();
         config.addAllowedOrigin("http://localhost:3000");
         config.addAllowedOrigin("http://127.0.0.1:3000");
+        config.addAllowedOriginPattern("http://localhost:*");
+        config.addAllowedOriginPattern("http://127.0.0.1:*");
         config.addAllowedMethod("*");
         config.addAllowedHeader("*");
         config.setAllowCredentials(true);
@@ -61,14 +63,23 @@ public class SecurityConfig {
                         .permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login")
                         .permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/public/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/public/mission-brief").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/church/help-config").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/events/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/events/**").hasAnyAuthority("ROLE_ADMIN", "ADMIN", "LEADER")
-                        .requestMatchers(HttpMethod.PUT, "/api/events/**").hasAnyAuthority("ROLE_ADMIN", "ADMIN", "LEADER")
-                        .requestMatchers(HttpMethod.DELETE, "/api/events/**").hasAnyAuthority("ROLE_ADMIN", "ADMIN", "LEADER")
+                        .requestMatchers(HttpMethod.POST, "/api/events/**").hasAnyAuthority(
+                                "ROLE_ADMIN", "ADMIN", "LEADER", "SECRETARIA",
+                                "LIDER_LOUVOR", "LIDER_MIDIA", "LIDER_JUNIKIDS", "lider_MinisterioDança")
+                        .requestMatchers(HttpMethod.PUT, "/api/events/**").hasAnyAuthority(
+                                "ROLE_ADMIN", "ADMIN", "SECRETARIA",
+                                "LIDER_LOUVOR", "LIDER_MIDIA", "LIDER_JUNIKIDS", "lider_MinisterioDança")
+                        .requestMatchers(HttpMethod.DELETE, "/api/events/**").hasAnyAuthority("ROLE_ADMIN", "ADMIN")
                         /* PathPattern /songs/** não casa /songs sem barra final → caía em regra errada e gerava 403 */
                         .requestMatchers(
                                 new AntPathRequestMatcher("/api/schedule/chat"),
-                                new AntPathRequestMatcher("/api/schedule/songs")
+                                new AntPathRequestMatcher("/api/schedule/songs"),
+                                new AntPathRequestMatcher("/api/schedule/resources"),
+                                new AntPathRequestMatcher("/api/schedule/library-songs")
                         )
                         .authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/schedule/**").permitAll()
@@ -77,9 +88,18 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/leaders/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/social/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/cells/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/management/users").authenticated()
+                        .requestMatchers("/api/admin/analytics/**").hasAnyAuthority("ROLE_ADMIN", "ADMIN")
+                        .requestMatchers("/api/admin/giving/**").hasAnyAuthority("ROLE_ADMIN", "ADMIN")
+                        .requestMatchers("/api/admin/**").hasAnyAuthority("ROLE_ADMIN", "ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/patrimony/item-options").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/patrimony/requests").authenticated()
+                        .requestMatchers("/api/patrimony/**")
+                        .hasAnyAuthority("ROLE_ADMIN", "ADMIN", "DIRETOR_PATRIMONIO")
                         .requestMatchers(HttpMethod.GET, "/api/users/birthdays").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/reports").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/reports/mine").authenticated()
+                        .requestMatchers("/api/cult-reports/**").authenticated()
                         .anyRequest()
                         .authenticated())
                 .exceptionHandling(ex -> ex

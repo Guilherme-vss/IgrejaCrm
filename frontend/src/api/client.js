@@ -17,6 +17,16 @@ function errorMessageFromResponse(text, res) {
   if (parsed && typeof parsed === 'object') {
     if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message.trim();
     if (typeof parsed.error === 'string' && parsed.error.trim()) return parsed.error.trim();
+    if (Array.isArray(parsed.errors) && parsed.errors.length) {
+      const parts = parsed.errors
+        .map((e) => (typeof e === 'string' ? e : e?.defaultMessage || e?.message || ''))
+        .filter(Boolean);
+      if (parts.length) return parts.join(' ');
+    }
+    if (Array.isArray(parsed.violations) && parsed.violations.length) {
+      const v0 = parsed.violations[0];
+      if (v0 && typeof v0.message === 'string' && v0.message.trim()) return v0.message.trim();
+    }
   }
   if (typeof text === 'string' && text.trim() && text.length < 400 && !text.trim().startsWith('<')) {
     return text.trim();
@@ -40,6 +50,18 @@ export async function apiGet(path, token) {
   return JSON.parse(text);
 }
 
+/** GET binário (ex.: PDF) com Bearer; devolve Blob. */
+export async function apiDownloadBlob(path, token) {
+  const res = await fetch(`${API_URL}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(errorMessageFromResponse(text, res));
+  }
+  return res.blob();
+}
+
 export async function apiPost(path, body, token) {
   const headers = { ...authHeaders(token) };
   const init = {
@@ -51,6 +73,65 @@ export async function apiPost(path, body, token) {
     delete headers['Content-Type'];
   }
   const res = await fetch(`${API_URL}${path}`, init);
+  const text = await res.text();
+  let data;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  if (!res.ok) {
+    throw new Error(errorMessageFromResponse(text, res));
+  }
+  return data;
+}
+
+export async function apiPatch(path, body, token) {
+  const headers = { ...authHeaders(token) };
+  const res = await fetch(`${API_URL}${path}`, {
+    method: 'PATCH',
+    headers,
+    body: body == null ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let data;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  if (!res.ok) {
+    throw new Error(errorMessageFromResponse(text, res));
+  }
+  return data;
+}
+
+export async function apiPut(path, body, token) {
+  const headers = { ...authHeaders(token) };
+  const res = await fetch(`${API_URL}${path}`, {
+    method: 'PUT',
+    headers,
+    body: body == null ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let data;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  if (!res.ok) {
+    throw new Error(errorMessageFromResponse(text, res));
+  }
+  return data;
+}
+
+export async function apiDelete(path, token) {
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const res = await fetch(`${API_URL}${path}`, {
+    method: 'DELETE',
+    headers,
+  });
   const text = await res.text();
   let data;
   try {

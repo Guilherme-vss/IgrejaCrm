@@ -27,8 +27,18 @@ public class User {
 
     private LocalDate birthDate;
 
+    @Column(length = 600)
+    private String photoUrl;
+
     @Column(name = "data_criacao", nullable = false, updatable = false)
     private LocalDateTime dataCriacao = LocalDateTime.now();
+
+    @Column(length = 600)
+    private String areas;
+
+    /** Cargos adicionais (CSV), além de {@link #role}. */
+    @Column(name = "extra_roles", length = 500)
+    private String extraRoles;
 
     // Getters e Setters
     public Long getId() {
@@ -80,7 +90,31 @@ public class User {
         this.birthDate = birthDate;
     }
 
+    public String getPhotoUrl() {
+        return photoUrl;
+    }
+
+    public void setPhotoUrl(String photoUrl) {
+        this.photoUrl = photoUrl;
+    }
+
     public LocalDateTime getDataCriacao() {
         return dataCriacao;
+    }
+
+    public String getAreas() {
+        return areas;
+    }
+
+    public void setAreas(String areas) {
+        this.areas = areas;
+    }
+
+    public String getExtraRoles() {
+        return extraRoles;
+    }
+
+    public void setExtraRoles(String extraRoles) {
+        this.extraRoles = extraRoles;
     }
 }
