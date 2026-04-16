@@ -18,6 +18,7 @@ import HelpUsPage from './pages/HelpUsPage';
 import ChoreographyPage from './pages/ChoreographyPage';
 import MissionsPage from './pages/MissionsPage';
 import SecretariaPage from './pages/SecretariaPage';
+import MusicBankPage from './pages/MusicBankPage';
 import './church.css';
 
 function App() {
@@ -38,6 +39,7 @@ function App() {
             <Route path="lideres" element={<LeadersPage />} />
             <Route path="ajude-nos" element={<HelpUsPage />} />
             <Route path="secretaria" element={<SecretariaPage />} />
+            <Route path="banco-de-musicas" element={<MusicBankPage />} />
             <Route path="relatorios" element={<ReportsPage />} />
             <Route path="patrimonio" element={<PatrimonyPage />} />
             <Route path="admin/visao-geral" element={<AdminOverviewPage />} />

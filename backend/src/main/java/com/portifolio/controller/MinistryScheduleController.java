@@ -355,6 +355,112 @@ public class MinistryScheduleController {
         return ResponseEntity.ok(songLibraryItemRepository.save(item));
     }
 
+    @PutMapping("/library-songs/{id}")
+    public ResponseEntity<?> updateLibrarySong(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (!canWriteSongs(auth)) {
+            return ResponseEntity.status(403).body(Map.of(
+                    "message",
+                    "Apenas as roles Ministro, Líder de Louvor e Líder Mídia podem editar na biblioteca."
+            ));
+        }
+
+        return songLibraryItemRepository.findById(id)
+                .map(existing -> {
+                    String title = body == null ? null : String.valueOf(body.getOrDefault("title", "")).trim();
+                    if (title == null || title.isBlank()) {
+                        return ResponseEntity.badRequest().body(Map.of("message", "Nome da música é obrigatório."));
+                    }
+                    if (title.length() > 200) {
+                        return ResponseEntity.badRequest().body(Map.of("message", "Nome da música muito longo."));
+                    }
+
+                    String version = body == null ? null : String.valueOf(body.getOrDefault("version", "")).trim();
+                    if (version != null && version.length() > 80) {
+                        return ResponseEntity.badRequest().body(Map.of("message", "Versão muito longa."));
+                    }
+                    if (version == null || version.isBlank()) {
+                        version = "Original";
+                    }
+
+                    if (songLibraryItemRepository.existsByTitleIgnoreCaseAndVersionIgnoreCaseAndIdNot(title, version, existing.getId())) {
+                        return ResponseEntity.status(409).body(Map.of("message", "Esta música já existe na biblioteca."));
+                    }
+
+                    String artist = body == null ? null : String.valueOf(body.getOrDefault("artist", "")).trim();
+                    if (artist != null && artist.length() > 200) {
+                        return ResponseEntity.badRequest().body(Map.of("message", "Artista muito longo."));
+                    }
+                    if (artist != null && artist.isBlank()) artist = null;
+
+                    Integer bpm = null;
+                    if (body != null && body.get("bpm") != null) {
+                        try {
+                            Object raw = body.get("bpm");
+                            if (raw instanceof Number) {
+                                bpm = ((Number) raw).intValue();
+                            } else {
+                                String s = String.valueOf(raw).trim();
+                                int dot = s.indexOf('.');
+                                if (dot > 0) s = s.substring(0, dot);
+                                bpm = Integer.valueOf(s);
+                            }
+                        } catch (Exception ignored) {
+                            return ResponseEntity.badRequest().body(Map.of("message", "BPM inválido."));
+                        }
+                        if (bpm < 30 || bpm > 260) {
+                            return ResponseEntity.badRequest().body(Map.of("message", "BPM fora do intervalo."));
+                        }
+                    }
+
+                    String songKey = body == null ? null : String.valueOf(body.getOrDefault("songKey", "")).trim();
+                    if (songKey != null && songKey.length() > 40) {
+                        return ResponseEntity.badRequest().body(Map.of("message", "Tom muito longo."));
+                    }
+                    if (songKey != null && songKey.isBlank()) songKey = null;
+
+                    String youtubeUrl = body == null ? null : String.valueOf(body.getOrDefault("youtubeUrl", "")).trim();
+                    if (youtubeUrl != null && youtubeUrl.length() > 600) {
+                        return ResponseEntity.badRequest().body(Map.of("message", "Link do YouTube muito longo."));
+                    }
+                    if (youtubeUrl != null && youtubeUrl.isBlank()) youtubeUrl = null;
+
+                    String chordUrl = body == null ? null : String.valueOf(body.getOrDefault("chordUrl", "")).trim();
+                    if (chordUrl != null && chordUrl.length() > 600) {
+                        return ResponseEntity.badRequest().body(Map.of("message", "Link da cifra muito longo."));
+                    }
+                    if (chordUrl != null && chordUrl.isBlank()) chordUrl = null;
+
+                    existing.setTitle(title);
+                    existing.setVersion(version);
+                    existing.setArtist(artist);
+                    existing.setBpm(bpm);
+                    existing.setSongKey(songKey);
+                    existing.setYoutubeUrl(youtubeUrl);
+                    existing.setChordUrl(chordUrl);
+
+                    return ResponseEntity.ok(songLibraryItemRepository.save(existing));
+                })
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    @DeleteMapping("/library-songs/{id}")
+    public ResponseEntity<?> deleteLibrarySong(@PathVariable Long id) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (!canWriteSongs(auth)) {
+            return ResponseEntity.status(403).body(Map.of(
+                    "message",
+                    "Apenas as roles Ministro, Líder de Louvor e Líder Mídia podem remover da biblioteca."
+            ));
+        }
+        return songLibraryItemRepository.findById(id)
+                .map(existing -> {
+                    songLibraryItemRepository.delete(existing);
+                    return ResponseEntity.ok(Map.of("message", "Música removida da biblioteca."));
+                })
+                .orElse(ResponseEntity.notFound().build());
+    }
+
     @PostMapping("/resources")
     public ResponseEntity<?> addResource(@RequestParam String date, @RequestParam String group, @RequestBody Map<String, Object> body) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();

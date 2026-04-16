@@ -31,6 +31,7 @@ import com.portifolio.model.MinistrySchedule;
 import com.portifolio.model.ScheduleSong;
 import com.portifolio.model.PatrimonyRequest;
 import com.portifolio.model.SiteAccessLog;
+import com.portifolio.model.SongLibraryItem;
 import com.portifolio.model.SocialProject;
 import com.portifolio.model.User;
 import com.portifolio.repository.BazaarClothingItemRepository;
@@ -47,6 +48,7 @@ import com.portifolio.repository.MinistryScheduleRepository;
 import com.portifolio.repository.PatrimonyRequestRepository;
 import com.portifolio.repository.ScheduleSongRepository;
 import com.portifolio.repository.SiteAccessLogRepository;
+import com.portifolio.repository.SongLibraryItemRepository;
 import com.portifolio.repository.SocialProjectRepository;
 import com.portifolio.repository.UserRepository;
 import com.portifolio.util.LeadershipRoleCatalog;
@@ -72,11 +74,13 @@ public class DataSeeder implements CommandLineRunner {
     private final BazaarClothingItemRepository bazaarClothing;
     private final ChurchShirtStockItemRepository churchShirts;
     private final CultServiceReportRepository cultReports;
+    private final SongLibraryItemRepository songLibraryItems;
 
     public DataSeeder(
             ChurchEventRepository events,
             MinistryScheduleRepository schedule,
             ScheduleSongRepository songs,
+            SongLibraryItemRepository songLibraryItems,
             LeaderRepository leaders,
             SocialProjectRepository social,
             CellGroupRepository cells,
@@ -94,6 +98,7 @@ public class DataSeeder implements CommandLineRunner {
         this.events = events;
         this.schedule = schedule;
         this.songs = songs;
+        this.songLibraryItems = songLibraryItems;
         this.leaders = leaders;
         this.social = social;
         this.cells = cells;
@@ -113,10 +118,55 @@ public class DataSeeder implements CommandLineRunner {
     @Override
     public void run(String... args) {
         seedUsers();
+        seedSongLibrary();
         seedEvents();
         seedSchedulesFromCultos();
         seedOtherData();
         seedEngagementPatrimonyGivingDemo();
+    }
+
+    private void seedSongLibrary() {
+        if (songLibraryItems.count() > 0) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
+        List<SongLibraryItem> base = List.of(
+                librarySong("Porque Ele Vive", "Harpa Cristã", "Original", "G", 76, "https://www.cifraclub.com.br/hinos-da-harpa-crista/porque-ele-vive/", now.minusDays(5)),
+                librarySong("Grandioso És Tu", "Harpa Cristã", "Original", "C", 72, "https://www.cifraclub.com.br/hinos-da-harpa-crista/grandioso-es-tu/", now.minusDays(7)),
+                librarySong("Rude Cruz", "Harpa Cristã", "Original", "D", 68, "https://www.cifraclub.com.br/hinos-da-harpa-crista/rude-cruz/", now.minusDays(10)),
+                librarySong("Tu És Fiel, Senhor", "Harpa Cristã", "Original", "A", 74, "https://www.cifraclub.com.br/hinos-da-harpa-crista/tu-es-fiel-senhor/", now.minusDays(12)),
+                librarySong("Alfa e Ômega", "Aline Barros", "Original", "E", 78, "https://www.cifraclub.com.br/aline-barros/alfa-e-omega/", now.minusDays(14)),
+                librarySong("Santo Espírito", "Laura Souguellis", "Original", "G", 70, "https://www.cifraclub.com.br/laura-souguellis/santo-espirito/", now.minusDays(16)),
+                librarySong("Aquieta Minh'alma", "Ministério Zoe", "Original", "F", 72, "https://www.cifraclub.com.br/ministerio-zoe/aquieta-minhalma/", now.minusDays(18)),
+                librarySong("Deus de Promessas", "Toque no Altar", "Original", "A", 74, "https://www.cifraclub.com.br/toque-no-altar/deus-de-promessas/", now.minusDays(20)),
+                librarySong("Ousado Amor", "Isaias Saad", "Original", "G", 72, "https://www.cifraclub.com.br/isaias-saad/ousado-amor/", now.minusDays(22)),
+                librarySong("Bondade de Deus", "Isaias Saad", "Original", "D", 74, "https://www.cifraclub.com.br/isaias-saad/bondade-de-deus/", now.minusDays(24)),
+                librarySong("Me Ama", "Diante do Trono", "Original", "E", 76, "https://www.cifraclub.com.br/diante-do-trono/me-ama/", now.minusDays(26)),
+                librarySong("Aclame ao Senhor", "Diante do Trono", "Original", "C", 70, "https://www.cifraclub.com.br/diante-do-trono/aclame-ao-senhor/", now.minusDays(28)),
+                librarySong("Rendido Estou", "Aline Barros", "Original", "G", 72, "https://www.cifraclub.com.br/aline-barros/rendido-estou/", now.minusDays(30)),
+                librarySong("Eu Navegarei", "Comunidade Evangélica", "Original", "D", 76, "https://www.cifraclub.com.br/comunidade-evangelica/eu-navegarei/", now.minusDays(33)),
+                librarySong("A Casa é Sua", "Casa Worship", "Original", "E", 74, "https://www.cifraclub.com.br/casa-worship/a-casa-e-sua/", now.minusDays(36)),
+                librarySong("Lugar Secreto", "Gabriela Rocha", "Original", "D", 74, "https://www.cifraclub.com.br/gabriela-rocha/lugar-secreto/", now.minusDays(40)),
+                librarySong("Não Há Deus Maior", "Aline Barros", "Original", "C", 76, "https://www.cifraclub.com.br/aline-barros/nao-ha-deus-maior/", now.minusDays(44)),
+                librarySong("Rei da Glória", "Diante do Trono", "Original", "E", 78, "https://www.cifraclub.com.br/diante-do-trono/rei-da-gloria/", now.minusDays(48)),
+                librarySong("Te Agradeço", "Diante do Trono", "Original", "D", 72, "https://www.cifraclub.com.br/diante-do-trono/te-agradeco/", now.minusDays(55)),
+                librarySong("Em Teus Braços", "Laura Souguellis", "Original", "C", 72, "https://www.cifraclub.com.br/laura-souguellis/em-teus-bracos/", now.minusDays(60))
+        );
+        songLibraryItems.saveAll(base);
+    }
+
+    private SongLibraryItem librarySong(String title, String artist, String version, String songKey, Integer bpm, String chordUrl, LocalDateTime createdAt) {
+        SongLibraryItem item = new SongLibraryItem();
+        item.setTitle(title);
+        item.setArtist(artist);
+        item.setVersion(version == null || version.isBlank() ? "Original" : version);
+        item.setSongKey(songKey);
+        item.setBpm(bpm);
+        item.setChordUrl(chordUrl);
+        item.setYoutubeUrl(null);
+        item.setCreatedByName("Sistema");
+        item.setCreatedAt(createdAt == null ? LocalDateTime.now() : createdAt);
+        return item;
     }
 
     private void seedUsers() {

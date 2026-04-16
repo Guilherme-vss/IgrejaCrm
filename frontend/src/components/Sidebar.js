@@ -105,13 +105,16 @@ export default function Sidebar({ onRequestClose, sidebarExpanded = true } = {})
   const memberNavParts = useMemo(() => {
     if (!isAuthenticated || isAdmin) return null;
     const main = [...NAV_COMMUNITY, ...NAV_AUTHENTICATED];
+    if (areaList.includes('MIN_LOUVOR')) {
+      main.push({ to: '/app/banco-de-musicas', label: 'Banco de músicas (Louvor)' });
+    }
     const patrimonyLabel = canPatrimony ? 'Itens da igreja (patrimônio)' : 'Pedido ao patrimônio';
     const tail = [{ to: '/app/patrimonio', label: patrimonyLabel }];
     if (canRelatoriosPage) {
       tail.push({ to: '/app/admin/relatorios', label: 'Relatórios' });
     }
     return { main, tail };
-  }, [isAuthenticated, isAdmin, canPatrimony, canRelatoriosPage]);
+  }, [isAuthenticated, isAdmin, canPatrimony, canRelatoriosPage, areaList]);
 
   const adminAdministrationLinks = useMemo(() => {
     const patrimonyLabel = canPatrimony ? 'Itens da igreja (patrimônio)' : 'Pedido ao patrimônio';
@@ -131,6 +134,9 @@ export default function Sidebar({ onRequestClose, sidebarExpanded = true } = {})
       const out = [{ to: escalaPathForArea(code), label: 'Escala deste ministério' }];
       if (code === 'MIN_DANCA') {
         out.push({ to: '/app/coreografia', label: 'Coreografias' });
+      }
+      if (code === 'MIN_LOUVOR') {
+        out.push({ to: '/app/banco-de-musicas', label: 'Banco de músicas' });
       }
       if (code === 'CDL_SECRETARIA') {
         out.push({ to: '/app/secretaria', label: 'Portal da secretaria' });

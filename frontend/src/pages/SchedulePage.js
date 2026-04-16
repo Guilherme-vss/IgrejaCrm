@@ -346,6 +346,8 @@ export default function SchedulePage() {
   const [internetSongLoading, setInternetSongLoading] = useState(false);
   const [internetSongErr, setInternetSongErr] = useState('');
   const songAddInFlightRef = useRef(false);
+  const [songCountsByDate, setSongCountsByDate] = useState({});
+  const songCountsInFlightRef = useRef(new Set());
   const [ministers, setMinisters] = useState([]);
   const [participantsModalOpen, setParticipantsModalOpen] = useState(false);
   const [membersDirectory, setMembersDirectory] = useState([]);
@@ -738,6 +740,42 @@ export default function SchedulePage() {
       return String(a.serviceDate).localeCompare(String(b.serviceDate));
     });
   }, [rows]);
+
+  useEffect(() => {
+    if (!token || groupedRows.length === 0) return;
+
+    let cancelled = false;
+    const uniqueDates = Array.from(new Set(
+      groupedRows
+        .filter((g) => g.ministryGroupKey === 'worship-media-dance')
+        .map((g) => String(g.serviceDate || ''))
+        .filter(Boolean)
+    ));
+    const missingDates = uniqueDates.filter((d) => songCountsByDate[d] == null && !songCountsInFlightRef.current.has(d));
+    if (missingDates.length === 0) return;
+
+    missingDates.forEach((dateParam) => {
+      songCountsInFlightRef.current.add(dateParam);
+      (async () => {
+        try {
+          const data = await apiGet(`/api/schedule/songs?date=${encodeURIComponent(dateParam)}`, token);
+          if (cancelled) return;
+          const count = Array.isArray(data) ? data.length : 0;
+          setSongCountsByDate((prev) => ({ ...prev, [dateParam]: count }));
+        } catch {
+          if (!cancelled) {
+            setSongCountsByDate((prev) => ({ ...prev, [dateParam]: 0 }));
+          }
+        } finally {
+          songCountsInFlightRef.current.delete(dateParam);
+        }
+      })();
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, groupedRows, songCountsByDate]);
 
   useEffect(() => {
     if (!selectedDay) {
@@ -2182,6 +2220,21 @@ export default function SchedulePage() {
                     }];
                   })
                 ).values());
+                const maxPreviewAvatars = 6;
+                const previewMembers = assignedMembers.slice(0, maxPreviewAvatars);
+                const extraMembers = assignedMembers.slice(maxPreviewAvatars);
+                const extraMembersTitle = extraMembers.map((m) => m.name).filter(Boolean).join(', ');
+                const songCount = Number(songCountsByDate[group.serviceDate]) || 0;
+                const confirmedKeys = new Set();
+                const declinedKeys = new Set();
+                group.items.forEach((item) => {
+                  const key = normalizeSchedulePersonKey(item.personName);
+                  if (!key) return;
+                  if (item.confirmed) confirmedKeys.add(key);
+                  if (item.declined) declinedKeys.add(key);
+                });
+                const confirmedCount = confirmedKeys.size;
+                const declinedCount = declinedKeys.size;
                 const pendingMine = myItems.filter((item) => !item.confirmed && !item.declined);
                 const hasDeclinedMine = myItems.some((item) => item.declined);
                 const hasConfirmedMine = myItems.length > 0 && myItems.every((item) => item.confirmed);
@@ -2212,7 +2265,7 @@ export default function SchedulePage() {
                     <div className="schedule-info-row">
                       <strong>👥 Participantes:</strong>
                       <div className="schedule-assigned-avatars">
-                        {assignedMembers.map((member) => (
+                        {previewMembers.map((member, idx) => (
                           member.photoUrl ? (
                             <img
                               key={member.name}
@@ -2220,19 +2273,54 @@ export default function SchedulePage() {
                               src={member.photoUrl}
                               alt={member.name}
                               title={`${member.name}${member.roleTitle ? ` • ${member.roleTitle}` : ''}`}
+                              style={{ zIndex: previewMembers.length - idx }}
                             />
                           ) : (
                             <span
                               key={member.name}
                               className="schedule-assigned-avatar-fallback"
                               title={`${member.name}${member.roleTitle ? ` • ${member.roleTitle}` : ''}`}
+                              style={{ zIndex: previewMembers.length - idx }}
                             >
                               {getInitials(member.name)}
                             </span>
                           )
                         ))}
+                        {extraMembers.length > 0 && (
+                          <span
+                            className="schedule-assigned-avatar-more"
+                            title={extraMembersTitle || `${extraMembers.length} participantes`}
+                            style={{ zIndex: 0 }}
+                          >
+                            +{extraMembers.length}
+                          </span>
+                        )}
                       </div>
                       {isMine && <span className="tag-local" style={{ fontSize: '0.6rem', marginLeft: '0.5rem', padding: '0.2rem 0.6rem', borderRadius: '8px' }}>VOCÊ</span>}
+                    </div>
+
+                    <div className="schedule-card-stats" aria-label="Resumo do dia">
+                      {isWorshipGroup ? (
+                        <>
+                          <span className="schedule-stat" title="Músicas">
+                            <span className="schedule-stat-icon" aria-hidden="true">🎵</span>
+                            <span className="schedule-stat-value">{songCount}</span>
+                          </span>
+                          <span className="schedule-stat" title="Confirmados">
+                            <span className="schedule-stat-icon" aria-hidden="true">✅</span>
+                            <span className="schedule-stat-value">{confirmedCount}</span>
+                          </span>
+                          <span className="schedule-stat" title="Não vão comparecer">
+                            <span className="schedule-stat-icon" aria-hidden="true">❌</span>
+                            <span className="schedule-stat-value">{declinedCount}</span>
+                          </span>
+                        </>
+                      ) : (
+                        <span className="schedule-stat" title="Confirmados">
+                          <span className="schedule-stat-icon" aria-hidden="true">✅</span>
+                          <span className="schedule-stat-value">{confirmedCount}</span>
+                        </span>
+                      )}
                     </div>
 
                     {isMine && isWorshipGroup && (

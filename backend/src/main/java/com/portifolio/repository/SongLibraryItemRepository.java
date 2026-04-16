@@ -9,4 +9,6 @@ public interface SongLibraryItemRepository extends JpaRepository<SongLibraryItem
     List<SongLibraryItem> findAllByOrderByCreatedAtDesc();
 
     boolean existsByTitleIgnoreCaseAndVersionIgnoreCase(String title, String version);
+
+    boolean existsByTitleIgnoreCaseAndVersionIgnoreCaseAndIdNot(String title, String version, Long id);
 }
